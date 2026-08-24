@@ -28,7 +28,8 @@
     "@wordpress/components": "^28.13.0",
     "@wordpress/element": "^6.46.0",
     "@wordpress/i18n": "^5.26.0",
-    "date-fns": "^3.6.0",
-    "react-big-calendar": "^1.20.0"
+    "date-fns": "^4.4.0",
+    "react-big-calendar": "^1.20.0",
+    "react-day-picker": "^9.14.0"
   }
 }
