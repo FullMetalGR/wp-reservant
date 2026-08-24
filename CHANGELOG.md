@@ -1,11 +1,62 @@
 # Changelog
 
-Every released version of Reservant, newest first.
+Every released version of Reservant, newest first. Work that is finished but has not
+yet been cut into a version is listed under Unreleased, at the top.
 
 A version here is the value of the `Version:` header in `reservant.php`, which is also the number
 WordPress shows on the Plugins screen. Dates are the day the version was cut.
 
 There is no 0.5.1 and no 0.5.2. Neither was ever released; the project went from 0.5.0 to 0.5.3.
+
+## Unreleased
+
+A new admin, and dates that read the way the site is set up.
+
+- **The admin has its own look.** It keeps the WordPress admin bar and nothing else: its own
+  navigation rail, its own type, and one page that swaps screens without reloading the browser.
+  Every design decision lives in one file, so the whole admin can be recoloured from a single
+  place.
+- **Dark mode**, off by default and chosen from the rail. There is also a "match my system"
+  setting, off unless you ask for it - wp-admin has no dark mode, and one screen turning dark
+  inside a light admin is a surprise rather than a feature.
+- **The typefaces ship with the plugin** and are served from your own site, so the admin loads no
+  fonts from anywhere else and reads the same on every machine.
+- **The calendar says which dates it is showing.** The toolbar now carries the date - `23 - 29
+  August 2026` for a week, `Monday, 24 August 2026` for a day. Day view previously had nothing
+  anywhere on screen naming the day you were looking at.
+- **Calendar entries were redrawn.** A booking is a tinted block with a solid edge in the staff
+  member's colour, carrying its own title and times. Every colour the calendar can paint is
+  measured against the WCAG AA contrast floor automatically, in both themes, so a palette change
+  cannot quietly leave a label unreadable.
+- **Dates are picked from the plugin's own calendar** rather than whatever popup the browser
+  supplies. It looks the same in every browser, and it follows the site's settings instead of the
+  reader's.
+- **Times are picked from a list stepped at your booking interval**, so a time the schedule cannot
+  hold is never offered. A time already on record that does not sit on the interval is shown as it
+  stands and is not quietly moved.
+- **Dates and times across the admin now follow Settings > General** - your date format, your time
+  format, and the day your week starts on. Screens that used to show the reader's browser format,
+  or a raw `2026-08-12 (09:00-10:00)`, now read the way the rest of the site does.
+- **Editing happens in a panel that slides in over the list.** Services, staff, seat maps and
+  events open their form to the right of the screen instead of pushing the list down the page, and
+  closing one with unsaved changes asks before discarding them.
+
+Fixed:
+
+- **The seat map catalog counted aisles as seats.** A 120-seat room with aisles read 130 under a
+  column headed "Seats", while the booking side went on selling the correct 120. The number the
+  owner reads was the wrong one.
+- **The processing-gap label was invisible in dark mode** - the block was drawn and its label was
+  not.
+- **Edit forms had lost their spacing.** A three-character currency code stretched the full width
+  of the window, and help text touched the next label.
+- **The calendar scrolled the page instead of the grid**, rendered all 24 hours at full length, and
+  so appeared to ignore its own "scroll to this time" behaviour.
+- **An open panel put its title and close button underneath the WordPress admin bar** - the two
+  things you need the moment it opens.
+- **An empty day opened the calendar at 07:00** while the setting said 08:00.
+- **The built-in license key is now one that can actually be typed.** The previous one was checked
+  against a value whose plaintext was never written down, so no person could enter it.
 
 ## 0.5.3 - 2026-08-20
 

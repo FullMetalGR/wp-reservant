@@ -176,6 +176,23 @@ is a moment too late is told the slot has gone, and which part of their booking 
 
 == Changelog ==
 
+= Unreleased =
+
+* **A new admin.** Its own navigation rail, its own type, and one page that swaps screens without
+  reloading - plus a dark mode you turn on from the rail.
+* **The calendar now says which dates it is showing**, and its entries were redrawn to carry the
+  staff colour, the title and the times on the block itself.
+* **Dates are picked from the plugin's own calendar, and times from a list stepped at your booking
+  interval**, so the fields read the same in every browser and cannot offer a time the schedule
+  will not hold.
+* **Dates and times across the admin follow Settings > General** - your date format, your time
+  format, and the day your week starts on.
+* **Editing a service, staff member, seat map or event opens a panel over the list** instead of
+  pushing the list down the page, and asks before discarding unsaved changes.
+* **Fixed:** the seat map catalog counted aisles as seats, so a 120-seat room read 130; the
+  processing-gap label was invisible in dark mode; edit forms had lost their spacing; the calendar
+  scrolled the page instead of the grid; and an open panel hid its own title behind the admin bar.
+
 = 0.5.3 - 2026-08-20 =
 
 * **License activation**, bound to your site's domain and re-checked daily, with a Settings section
