@@ -264,8 +264,8 @@ final class AdminPage {
 	/**
 	 * The SPA's boot config (AGENTS.md P4 spec): REST root, nonce, the current user's own
 	 * Reservant caps (never the full set - `caps` narrows what the SPA lets that particular user
-	 * do, e.g. hiding action buttons for a staff-only viewer), currency, site timezone, and the
-	 * slot granularity.
+	 * do, e.g. hiding action buttons for a staff-only viewer), currency, site timezone, the
+	 * slot granularity, the site's week start, and the site's date/time display formats.
 	 *
 	 * `emailChoices` is the notification catalog (`Notifications\EmailCatalog::choices()`): the key
 	 * and the owner-facing label of every message this build can send, so the Settings screen
@@ -286,7 +286,7 @@ final class AdminPage {
 	 * screen to grey out, and no way to act on the answer. The bound domain and the check history
 	 * are the operator's business, not every logged-in user's.
 	 *
-	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,emailChoices:list<array{key:string,label:string}>,license:array{state:string,active:bool,masked_key:string,domain:string,last_checked_at:?string,grace_ends_at:?string}|null,screens:list<array{screen:string,slug:string,label:string,url:string,group:string,pending:int}>,adminUrl:string}
+	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,startOfWeek:int,dateFormat:string,timeFormat:string,emailChoices:list<array{key:string,label:string}>,license:array{state:string,active:bool,masked_key:string,domain:string,last_checked_at:?string,grace_ends_at:?string}|null,screens:list<array{screen:string,slug:string,label:string,url:string,group:string,pending:int}>,adminUrl:string}
 	 */
 	private function config(): array {
 		$caps = array_values(
@@ -303,6 +303,9 @@ final class AdminPage {
 			'currency'       => Settings::make()->currency(),
 			'timezone'       => wp_timezone_string(),
 			'granularityMin' => self::granularityMin(),
+			'startOfWeek'    => self::startOfWeek(),
+			'dateFormat'     => self::displayFormat( 'date_format', 'F j, Y' ),
+			'timeFormat'     => self::displayFormat( 'time_format', 'g:i a' ),
 			'emailChoices'   => \Reservant\Notifications\EmailCatalog::choices(),
 			'license'        => self::license(),
 			'screens'        => $this->navigation(),
@@ -336,6 +339,49 @@ final class AdminPage {
 
 	private static function granularityMin(): int {
 		return max( 1, (int) apply_filters( 'reservant/granularity_min', 5 ) );
+	}
+
+	/**
+	 * The site's `start_of_week` option (Settings > General), clamped to a real weekday index
+	 * (0 = Sunday through 6 = Saturday).
+	 *
+	 * The SPA spends this one value on every week boundary it draws - the calendar grid's
+	 * columns, the `{from, to}` window it fetches, the toolbar title, and the date picker's
+	 * month grid - because the admin once shipped two week definitions at the same time (the
+	 * calendar on the date-fns Sunday default, the date picker hardcoding Monday) and a booking
+	 * screen where the picker and the calendar disagree about what week it is misleads the
+	 * operator side by side.
+	 *
+	 * The option is stored as a string and nothing stops a broken import or another plugin
+	 * writing garbage into it, so the value is validated, not cast: `(int) 'garbage'` is 0, which
+	 * would silently turn corruption into "Sunday" - a coin toss, not a fallback. Anything
+	 * non-numeric or out of range falls back to Monday instead, because that is both WordPress's
+	 * own shipped default for this option and what this admin rendered while the value was still
+	 * hardcoded, so a site with an unreadable option keeps the weeks it already had.
+	 */
+	private static function startOfWeek(): int {
+		$raw = get_option( 'start_of_week', 1 );
+		$day = is_numeric( $raw ) ? (int) $raw : -1;
+		return ( $day >= 0 && $day <= 6 ) ? $day : 1;
+	}
+
+	/**
+	 * The site's `date_format` or `time_format` option (Settings > General), or WordPress's own
+	 * shipped default for that option when the stored value is blank or not a string at all.
+	 *
+	 * Unlike `startOfWeek()`, the CONTENT is deliberately not validated here: the SPA converts
+	 * these with `convertPhpFormat()` (assets/src/shared), which is total over the PHP `date()`
+	 * alphabet - whatever an owner typed renders degraded at worst, never throws - so a server-side
+	 * allowlist would only second-guess the one component built to absorb bad input. What does get
+	 * refused is the value with nothing in it: a blank format would render every date on the admin
+	 * as empty text, and a "When" column of blanks reads as bookings with no time - missing data,
+	 * not a formatting preference. The fallbacks are the values a site that never touched
+	 * Settings > General renders everywhere else in wp-admin, so a blanked option looks stock
+	 * rather than broken.
+	 */
+	private static function displayFormat( string $option, string $shippedDefault ): string {
+		$raw = get_option( $option );
+		return is_string( $raw ) && '' !== trim( $raw ) ? $raw : $shippedDefault;
 	}
 
 	/**

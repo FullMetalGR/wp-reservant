@@ -1,4 +1,5 @@
 import type { LicenseStatus } from './api/types';
+import { convertPhpFormat } from '../shared';
 
 /**
  * One switchable message: `Notifications\EmailCatalog::choices()`.
@@ -34,6 +35,14 @@ export interface NavEntry {
   pending: number;
 }
 
+/**
+ * A weekday index as WordPress's `start_of_week` option stores it and as date-fns and
+ * react-day-picker consume it: 0 = Sunday through 6 = Saturday. One shared name so every
+ * consumer of the option says the same thing about its range, and so a function taking it as a
+ * parameter documents in its signature that it wants the SITE's week start, not any number.
+ */
+export type WeekStart = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
 export interface BootConfig {
   restRoot: string;
   nonce: string;
@@ -41,6 +50,27 @@ export interface BootConfig {
   currency: string;
   timezone: string;
   granularityMin: number;
+  /**
+   * The site's `start_of_week` option: which day the owner said a week begins on. Every week
+   * boundary the admin draws - the calendar grid's columns (`localizerFor`), the window it
+   * fetches (`rangeFor`), the title over it (`calendarTitle`) and the date picker's month grid
+   * (`DateField`) - reads this one field, because two of them disagreeing puts two different
+   * weeks on one screen at the same time. The union is honest on the wire, not a hope:
+   * `Admin\AdminPage::startOfWeek()` refuses to ship a corrupt or out-of-range option value.
+   */
+  startOfWeek: WeekStart;
+  /**
+   * The site's `date_format` and `time_format` options (Settings > General), verbatim in PHP's
+   * `date()` alphabet: the admin renders dates the way the OWNER told WordPress to, not the way
+   * the reader's browser would (`toLocaleString()` was the old Bookings "When" column - the one
+   * convention on the site that was nobody's decision). `Admin\AdminPage::displayFormat()`
+   * guarantees they arrive non-blank, substituting WordPress's shipped defaults for a blanked
+   * option; their CONTENT is deliberately unvalidated on both sides, because `convertPhpFormat()`
+   * is total - an owner's typo degrades in rendering, it never throws. Consumers read these
+   * through `siteFormats()` below, never raw, so the conversion happens in exactly one place.
+   */
+  dateFormat: string;
+  timeFormat: string;
   emailChoices: EmailChoice[];
   /**
    * The site's license as `Rest\Admin\LicensePayload` renders it - the same shape
@@ -73,4 +103,43 @@ export function bootConfig(): BootConfig {
     throw new Error('reservantAdmin missing');
   }
   return window.reservantAdmin;
+}
+
+/**
+ * WordPress's shipped Settings > General defaults - the same values `AdminPage::displayFormat()`
+ * substitutes for a blanked option, restated for the one gap PHP cannot close from its side: an
+ * inline bootstrap cached from an OLDER plugin build predates these fields entirely, and
+ * `convertPhpFormat(undefined)` would throw - the blanked-SPA failure that converter's whole
+ * design exists to rule out, resurrected at its own call site. A config that old renders the
+ * stock WordPress look instead.
+ */
+const SHIPPED_DATE_FORMAT = 'F j, Y';
+const SHIPPED_TIME_FORMAT = 'g:i a';
+
+export interface SiteFormats {
+  /** `dateFormat` as a date-fns pattern, e.g. `MMMM d, yyyy`. */
+  date: string;
+  /** `timeFormat` as a date-fns pattern, e.g. `h:mm aaa`. */
+  time: string;
+  /** The two joined date-first with a single space - the "When" form for a full instant. */
+  dateTime: string;
+}
+
+/**
+ * The site's date and time conventions as date-fns patterns - the ONE seam between the raw PHP
+ * formats on the bootstrap and every `format()` call in the admin. Consumers take their pattern
+ * from here rather than converting for themselves so that the fallback above cannot fork: two
+ * call sites each carrying their own default is how one screen ends up rendering stock WordPress
+ * while its neighbour blanks.
+ *
+ * `dateTime` joins with a plain space rather than a translatable "at": the join sits between two
+ * owner-chosen formats whose own locale nobody here knows, and a connector word in the admin's
+ * display language spliced into the owner's Greek (or German, or ...) date reads worse than no
+ * word at all.
+ */
+export function siteFormats(): SiteFormats {
+  const { dateFormat = SHIPPED_DATE_FORMAT, timeFormat = SHIPPED_TIME_FORMAT } = bootConfig();
+  const date = convertPhpFormat(dateFormat);
+  const time = convertPhpFormat(timeFormat);
+  return { date, time, dateTime: `${date} ${time}` };
 }

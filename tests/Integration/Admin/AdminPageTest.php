@@ -219,6 +219,138 @@ final class AdminPageTest extends ReservantTestCase {
 	}
 
 	/**
+	 * `start_of_week` rides in the bootstrap because the admin once carried two week definitions
+	 * at the same time: the calendar computed Sunday-start weeks (date-fns's silent enUS default)
+	 * while the date picker hardcoded Monday, and the two sat side by side in the manual booking
+	 * flow. The SPA spends this one field on every week boundary it draws - grid columns, fetch
+	 * window, toolbar title, month grid - so the stored option must arrive intact, INCLUDING
+	 * Sunday: its stored form is the string '0', which a careless empty()-or-cast reading would
+	 * swallow into a default.
+	 */
+	public function testInlineConfigCarriesTheStoredStartOfWeek(): void {
+		self::assertFileExists( RESERVANT_PATH . 'build/admin.asset.php' );
+
+		$this->asAdmin();
+		$page = new AdminPage();
+		$page->register();
+		do_action( 'admin_menu' );
+		set_current_screen( get_plugin_page_hookname( 'reservant', '' ) );
+
+		// The option is stored as a string, so that is the shape exercised here.
+		foreach ( array( array( '0', 0 ), array( '6', 6 ) ) as list( $stored, $expected ) ) {
+			update_option( 'start_of_week', $stored );
+			wp_deregister_script( 'reservant-admin' );
+			do_action( 'admin_enqueue_scripts', get_plugin_page_hookname( 'reservant', '' ) );
+			self::assertSame( $expected, $this->inlineConfig()['startOfWeek'], "stored '{$stored}'" );
+		}
+	}
+
+	/**
+	 * The option reaches the wire validated, not cast: `(int) 'garbage'` is 0, which would turn a
+	 * corrupt row into "weeks start on Sunday" - a coin toss wearing the shape of an answer. A
+	 * value that is not a weekday index falls back to Monday instead, because that is WordPress's
+	 * own shipped default for this option and what the admin rendered while the value was still
+	 * hardcoded, so a broken import leaves the weeks the operator already had.
+	 */
+	public function testInlineConfigClampsACorruptStartOfWeekToMonday(): void {
+		self::assertFileExists( RESERVANT_PATH . 'build/admin.asset.php' );
+
+		$this->asAdmin();
+		$page = new AdminPage();
+		$page->register();
+		do_action( 'admin_menu' );
+		set_current_screen( get_plugin_page_hookname( 'reservant', '' ) );
+
+		// Out-of-range values are reachable through update_option() itself: core's
+		// sanitize_option() only casts this option to int, it never range-checks it.
+		foreach ( array( '9', '-1' ) as $outOfRange ) {
+			update_option( 'start_of_week', $outOfRange );
+			wp_deregister_script( 'reservant-admin' );
+			do_action( 'admin_enqueue_scripts', get_plugin_page_hookname( 'reservant', '' ) );
+			self::assertSame( 1, $this->inlineConfig()['startOfWeek'], "stored '{$outOfRange}'" );
+		}
+
+		// A NON-numeric value cannot be planted via update_option(): sanitize_option() launders
+		// it to (int) 0 on the write path - the silent Sunday this reader exists to refuse. It
+		// still reaches get_option() from outside that path (a direct DB edit, a broken import
+		// bypassing the API), so plant it at the read seam instead.
+		$garbage = static fn (): string => 'garbage';
+		add_filter( 'pre_option_start_of_week', $garbage );
+		wp_deregister_script( 'reservant-admin' );
+		do_action( 'admin_enqueue_scripts', get_plugin_page_hookname( 'reservant', '' ) );
+		remove_filter( 'pre_option_start_of_week', $garbage );
+		self::assertSame( 1, $this->inlineConfig()['startOfWeek'], 'a non-numeric read' );
+	}
+
+	/**
+	 * `date_format`/`time_format` ride in the bootstrap for the reason `start_of_week` does: the
+	 * admin's dates must follow what the owner set under Settings > General, not a convention
+	 * hardcoded in TypeScript or the reader's browser locale. Two stored values per option,
+	 * because a single one cannot tell "ships the option" apart from "hardcodes the value that
+	 * happens to match" - and the values arrive VERBATIM, in the PHP `date()` alphabet: the
+	 * client's `convertPhpFormat()` owns the translation, and a server-side rewrite would give
+	 * the two sides different inputs to disagree over.
+	 */
+	public function testInlineConfigCarriesTheStoredDateAndTimeFormatsVerbatim(): void {
+		self::assertFileExists( RESERVANT_PATH . 'build/admin.asset.php' );
+
+		$this->asAdmin();
+		$page = new AdminPage();
+		$page->register();
+		do_action( 'admin_menu' );
+		set_current_screen( get_plugin_page_hookname( 'reservant', '' ) );
+
+		$cases = array(
+			array( 'd/m/Y', 'H:i' ),
+			array( 'F j, Y', 'g:i a' ),
+		);
+		foreach ( $cases as list( $dateFormat, $timeFormat ) ) {
+			update_option( 'date_format', $dateFormat );
+			update_option( 'time_format', $timeFormat );
+			wp_deregister_script( 'reservant-admin' );
+			do_action( 'admin_enqueue_scripts', get_plugin_page_hookname( 'reservant', '' ) );
+			$config = $this->inlineConfig();
+			self::assertSame( $dateFormat, $config['dateFormat'], "stored '{$dateFormat}'" );
+			self::assertSame( $timeFormat, $config['timeFormat'], "stored '{$timeFormat}'" );
+		}
+	}
+
+	/**
+	 * Only EMPTINESS is refused server-side - a blank format would render every date on the admin
+	 * as empty text, which reads as bookings with no time, not as a preference. Anything with
+	 * content ships verbatim (the client's converter is total and cannot be thrown by it), so the
+	 * only fallback values are WordPress's own shipped defaults: a blanked option looks stock,
+	 * never broken. Settings > General's "Custom" fields will happily store the empty string, so
+	 * this is a reachable state, not paranoia.
+	 */
+	public function testInlineConfigFallsBackToTheShippedFormatsForABlankOption(): void {
+		self::assertFileExists( RESERVANT_PATH . 'build/admin.asset.php' );
+
+		$this->asAdmin();
+		$page = new AdminPage();
+		$page->register();
+		do_action( 'admin_menu' );
+		set_current_screen( get_plugin_page_hookname( 'reservant', '' ) );
+
+		// Blank and whitespace-only, plus the non-string a broken import can leave behind
+		// (planted at the read seam - update_option() would store it stringified).
+		update_option( 'date_format', '' );
+		update_option( 'time_format', '   ' );
+		wp_deregister_script( 'reservant-admin' );
+		do_action( 'admin_enqueue_scripts', get_plugin_page_hookname( 'reservant', '' ) );
+		$config = $this->inlineConfig();
+		self::assertSame( 'F j, Y', $config['dateFormat'], 'a blank date_format' );
+		self::assertSame( 'g:i a', $config['timeFormat'], 'a whitespace-only time_format' );
+
+		$garbage = static fn (): array => array( 'not', 'a', 'format' );
+		add_filter( 'pre_option_date_format', $garbage );
+		wp_deregister_script( 'reservant-admin' );
+		do_action( 'admin_enqueue_scripts', get_plugin_page_hookname( 'reservant', '' ) );
+		remove_filter( 'pre_option_date_format', $garbage );
+		self::assertSame( 'F j, Y', $this->inlineConfig()['dateFormat'], 'a non-string read' );
+	}
+
+	/**
 	 * P8.3's Settings screen reads the license from the bootstrap rather than fetching it, because
 	 * an unlicensed site has every configuration screen to draw as read-only and a round trip first
 	 * is a screen that renders once wrongly and then corrects itself. The shape is
@@ -296,7 +428,7 @@ final class AdminPageTest extends ReservantTestCase {
 	}
 
 	/**
-	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,license:array<string, mixed>|null}
+	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,startOfWeek:int,dateFormat:string,timeFormat:string,license:array<string, mixed>|null}
 	 */
 	private function inlineConfig(): array {
 		$inline = wp_scripts()->get_data( 'reservant-admin', 'before' );
@@ -316,7 +448,7 @@ final class AdminPageTest extends ReservantTestCase {
 
 		$config = json_decode( $json, true );
 		self::assertIsArray( $config );
-		/** @var array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,license:array<string, mixed>|null} $config */
+		/** @var array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,startOfWeek:int,dateFormat:string,timeFormat:string,license:array<string, mixed>|null} $config */
 		return $config;
 	}
 
