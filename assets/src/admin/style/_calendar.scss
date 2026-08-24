@@ -1,0 +1,222 @@
+// =============================================================================
+// The calendar, and the ONE place this stylesheet overrides somebody else's CSS.
+//
+// react-big-calendar ships its own sheet, imported by `ReservantCalendar.tsx`. Everything it draws
+// is worth keeping - overlap layout, the week and day grids, slot selection, the current-time
+// indicator - and none of how it LOOKS is. So this maps its classes onto our tokens rather than
+// replacing the library, which is the smaller and far less risky half of the job.
+//
+// Two rules keep this from turning into a specificity war:
+//
+//   1. Everything is nested under `.reservant-admin`, so these rules already out-specify the
+//      library's own and never need `!important`.
+//   2. Nothing here invents a value. Same tokens as every other pattern.
+//
+// What is deliberately NOT overridden: the per-event colours. `calendar/colors.ts` assigns each
+// staff member a hue from a validated eight-colour set whose adjacent pairs clear colour-vision
+// deficiency distance gates, and it sets them inline. That palette answers "whose booking is this",
+// which is a different question from the one status answers, and shape is still what carries state.
+// =============================================================================
+
+@use 'settings' as s;
+
+// -----------------------------------------------------------------------------
+// The calendar screen's own shell. Our markup, not an override.
+//
+// It lives here rather than in `_patterns.scss` because nothing else uses it: the calendar is the
+// one screen that fills the viewport and scrolls its own grid instead of scrolling the page.
+// -----------------------------------------------------------------------------
+.rv-calendar-screen {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.rv-calendar-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: s.space(5);
+	padding: s.space(5) s.space(7);
+	border-bottom: 1px solid var(--rv-line);
+
+	// The staff filter is one control in a row of buttons, not a form field spanning the window.
+	.rv-field {
+		width: 220px;
+	}
+}
+
+.reservant-admin {
+
+	.rbc-calendar {
+		height: 100%;
+		font-size: s.text(base);
+	}
+
+	// -------------------------------------------------------------------------
+	// Frame and rules
+	// -------------------------------------------------------------------------
+	.rbc-time-view,
+	.rbc-time-header.rbc-overflowing,
+	.rbc-time-header-content,
+	.rbc-day-bg + .rbc-day-bg,
+	.rbc-header + .rbc-header,
+	.rbc-timeslot-group {
+		border-color: var(--rv-line);
+	}
+
+	.rbc-time-view {
+		border-radius: s.radius(md);
+		background: var(--rv-surface);
+	}
+
+	.rbc-time-content {
+		border-top-color: var(--rv-line-strong);
+	}
+
+	// The half-hour rule has to read as lighter than the hour, or the grid loses its beat.
+	.rbc-time-slot {
+		border-top-color: var(--rv-line-half);
+	}
+
+	.rbc-timeslot-group {
+		min-height: s.$hour-height;
+	}
+
+	// -------------------------------------------------------------------------
+	// Day headings and the time gutter
+	// -------------------------------------------------------------------------
+	.rbc-header {
+		padding: s.space(4) s.space(5);
+		border-bottom-color: var(--rv-line-strong);
+		color: var(--rv-text);
+		font-size: s.text(sm);
+		font-weight: s.weight(semi);
+		letter-spacing: -.01em;
+	}
+
+	// Times are figures in a column: mono, tabular, so the whole gutter aligns.
+	.rbc-time-gutter,
+	.rbc-label {
+		color: var(--rv-text-faint);
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.rbc-time-gutter {
+		border-right: 1px solid var(--rv-line);
+	}
+
+	// Today is named in the heading, not washed across the grid.
+	//
+	// A tinted column is fine in a week view and actively wrong in a day view, where the single
+	// column IS today and the tint floods the entire screen. Marking the heading says the same
+	// thing in both views, and leaves the grid as the plain ground the bookings sit on.
+	// Bare `.rbc-today`, because the class lands on a different element per view: the background
+	// cell in week, the whole time column in day. Targeting one of them leaves the other tinted.
+	.rbc-today {
+		background: transparent;
+	}
+
+	.rbc-header.rbc-today {
+		color: var(--rv-accent);
+		box-shadow: inset 0 -2px 0 var(--rv-accent);
+	}
+
+	.rbc-off-range-bg {
+		background: var(--rv-surface-sunk);
+	}
+
+	// The all-day strip is dead space in a booking tool: nothing Reservant creates is an all-day
+	// event, so it would be a permanently empty band across the top of the busiest screen.
+	.rbc-allday-cell {
+		display: none;
+	}
+
+	// -------------------------------------------------------------------------
+	// Bookings
+	//
+	// Colour comes from `colors.ts`, inline, and says whose booking it is. Everything here is the
+	// shape around it.
+	// -------------------------------------------------------------------------
+	.rbc-event {
+		padding: s.space(2) s.space(3);
+		border: none;
+		border-radius: s.radius(sm);
+		box-shadow: inset 3px 0 0 rgba(0, 0, 0, .28);
+		font-size: s.text(sm);
+		line-height: s.leading(tight);
+	}
+
+	.rbc-event:focus-visible {
+		outline: 2px solid var(--rv-text);
+		outline-offset: 1px;
+	}
+
+	.rbc-event-label {
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+		font-variant-numeric: tabular-nums;
+		opacity: .85;
+	}
+
+	.rbc-event-content {
+		font-weight: s.weight(medium);
+	}
+
+	// -------------------------------------------------------------------------
+	// Now
+	//
+	// The signature: one live rule across the grid, in the accent, thick enough to find at a glance
+	// on the screen an operator checks more often than any other.
+	// -------------------------------------------------------------------------
+	.rbc-current-time-indicator {
+		height: 2px;
+		background: var(--rv-accent);
+	}
+
+	// -------------------------------------------------------------------------
+	// The event body
+	// -------------------------------------------------------------------------
+	.rv-cal-event__content {
+		display: flex;
+		align-items: baseline;
+		gap: s.space(2);
+		min-width: 0;
+	}
+
+	.rv-cal-event__title {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	// The one badge in the calendar, and it marks the one state blocked on the operator.
+	//
+	// It carries its own opaque fill rather than inheriting the event's, because `colorFor()` may
+	// put any of eight staff hues behind it and the badge has to stay legible on all of them.
+	.rv-cal-event__badge {
+		flex: none;
+		padding: 0 s.space(2);
+		border: 1px solid var(--rv-attention-line);
+		border-radius: 3px;
+		background: var(--rv-attention-soft);
+		color: var(--rv-attention);
+		font-size: 10px;
+		font-weight: s.weight(semi);
+		line-height: 14px;
+		letter-spacing: s.$tracking-caps;
+		text-transform: uppercase;
+	}
+
+	// Slot selection, while a manual booking is being dragged out.
+	.rbc-slot-selecting .rbc-time-slot,
+	.rbc-slot-selection {
+		background: var(--rv-accent-soft);
+		color: var(--rv-accent);
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+	}
+}

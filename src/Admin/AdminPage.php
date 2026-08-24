@@ -23,13 +23,60 @@ final class AdminPage {
 	private const HANDLE   = 'reservant-admin';
 	private const ICON     = 'dashicons-calendar-alt';
 
-	/** slug => data-screen value, for every page under the full (manager) menu. */
-	private const SUBMENU_SCREENS = array(
-		'reservant-services'  => 'services',
-		'reservant-staff'     => 'staff',
-		'reservant-events'    => 'events',
-		'reservant-seat-maps' => 'seat-maps',
-		'reservant-settings'  => 'settings',
+	/**
+	 * The manager's navigation, in the order it appears, and the single source of truth for it.
+	 *
+	 * `fullMenu()` builds the wp-admin menu from this list and `config()` hands the same list to
+	 * the SPA for its own rail. One list means the rail cannot drift from the menu - not in order,
+	 * not in labels, and not in which entries a given capability is allowed to see.
+	 *
+	 * `group` only sorts the rail: work you do today, then the things you set up once.
+	 *
+	 * @var list<array{screen:string,slug:string,cap:string,group:string}>
+	 */
+	private const NAV = array(
+		array(
+			'screen' => 'calendar',
+			'slug'   => 'reservant',
+			'cap'    => 'reservant_manage_bookings',
+			'group'  => 'today',
+		),
+		array(
+			'screen' => 'bookings',
+			'slug'   => 'reservant-bookings',
+			'cap'    => 'reservant_manage_bookings',
+			'group'  => 'today',
+		),
+		array(
+			'screen' => 'services',
+			'slug'   => 'reservant-services',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+		),
+		array(
+			'screen' => 'staff',
+			'slug'   => 'reservant-staff',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+		),
+		array(
+			'screen' => 'events',
+			'slug'   => 'reservant-events',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+		),
+		array(
+			'screen' => 'seat-maps',
+			'slug'   => 'reservant-seat-maps',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+		),
+		array(
+			'screen' => 'settings',
+			'slug'   => 'reservant-settings',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+		),
 	);
 
 	private readonly \wpdb $db;
@@ -55,6 +102,36 @@ final class AdminPage {
 				$this->maybeEnqueue( $hookSuffix );
 			}
 		);
+		add_filter(
+			'admin_body_class',
+			function ( string $classes ): string {
+				return $this->appBodyClass( $classes );
+			}
+		);
+	}
+
+	/**
+	 * Marks our own pages, and only our own pages, with `reservant-app`.
+	 *
+	 * The stylesheet uses that class to switch off the WordPress admin menu and footer so the
+	 * application can run full height with its own navigation rail. Scoping it to a body class
+	 * rather than switching the chrome off globally is what keeps every other screen in the site
+	 * exactly as WordPress drew it, including other plugins' screens.
+	 *
+	 * The screen id is compared against `$pageHooks`, populated by `menu()` on `admin_menu`, which
+	 * always runs before the body class is printed. Deriving it from the live screen rather than
+	 * from a flag set during enqueue means this does not depend on which of the two hooks fires
+	 * first.
+	 */
+	private function appBodyClass( string $classes ): string {
+		if ( ! function_exists( 'get_current_screen' ) ) {
+			return $classes;
+		}
+		$screen = get_current_screen();
+		if ( null === $screen || ! in_array( $screen->id, $this->pageHooks, true ) ) {
+			return $classes;
+		}
+		return trim( $classes . ' reservant-app' );
 	}
 
 	/**
@@ -89,38 +166,14 @@ final class AdminPage {
 			self::ICON
 		);
 
-		$this->pageHooks[] = (string) add_submenu_page(
-			self::TOP_SLUG,
-			__( 'Calendar', 'reservant' ),
-			__( 'Calendar', 'reservant' ),
-			'reservant_manage_bookings',
-			self::TOP_SLUG,
-			function (): void {
-				$this->render( 'calendar' );
-			}
-		);
-
-		$bookingsHook = add_submenu_page(
-			self::TOP_SLUG,
-			__( 'Bookings', 'reservant' ),
-			$this->bookingsMenuTitle(),
-			'reservant_manage_bookings',
-			'reservant-bookings',
-			function (): void {
-				$this->render( 'bookings' );
-			}
-		);
-		if ( is_string( $bookingsHook ) ) {
-			$this->pageHooks[] = $bookingsHook;
-		}
-
-		foreach ( self::SUBMENU_SCREENS as $slug => $screen ) {
-			$hook = add_submenu_page(
+		foreach ( self::NAV as $entry ) {
+			$screen = $entry['screen'];
+			$hook   = add_submenu_page(
 				self::TOP_SLUG,
-				self::submenuTitle( $screen ),
-				self::submenuTitle( $screen ),
-				'reservant_manage_settings',
-				$slug,
+				self::screenTitle( $screen ),
+				$this->menuTitle( $screen ),
+				$entry['cap'],
+				$entry['slug'],
 				function () use ( $screen ): void {
 					$this->render( $screen );
 				}
@@ -144,14 +197,22 @@ final class AdminPage {
 		);
 	}
 
-	private static function submenuTitle( string $screen ): string {
+	/**
+	 * The owner-facing name of a screen, in one place, for the wp-admin menu and the SPA rail
+	 * alike. A label that lived in TypeScript as well as here would drift, and no test could
+	 * compare the two.
+	 */
+	private static function screenTitle( string $screen ): string {
 		return match ( $screen ) {
-			'services'  => __( 'Services', 'reservant' ),
-			'staff'     => __( 'Staff', 'reservant' ),
-			'events'    => __( 'Events', 'reservant' ),
-			'seat-maps' => __( 'Seat Maps', 'reservant' ),
-			'settings'  => __( 'Settings', 'reservant' ),
-			default     => $screen,
+			'calendar'    => __( 'Calendar', 'reservant' ),
+			'bookings'    => __( 'Bookings', 'reservant' ),
+			'services'    => __( 'Services', 'reservant' ),
+			'staff'       => __( 'Staff', 'reservant' ),
+			'events'      => __( 'Events', 'reservant' ),
+			'seat-maps'   => __( 'Seat maps', 'reservant' ),
+			'settings'    => __( 'Settings', 'reservant' ),
+			'my-calendar' => __( 'My Calendar', 'reservant' ),
+			default       => $screen,
 		};
 	}
 
@@ -225,7 +286,7 @@ final class AdminPage {
 	 * screen to grey out, and no way to act on the answer. The bound domain and the check history
 	 * are the operator's business, not every logged-in user's.
 	 *
-	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,emailChoices:list<array{key:string,label:string}>,license:array{state:string,active:bool,masked_key:string,domain:string,last_checked_at:?string,grace_ends_at:?string}|null}
+	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,emailChoices:list<array{key:string,label:string}>,license:array{state:string,active:bool,masked_key:string,domain:string,last_checked_at:?string,grace_ends_at:?string}|null,screens:list<array{screen:string,slug:string,label:string,url:string,group:string,pending:int}>,adminUrl:string}
 	 */
 	private function config(): array {
 		$caps = array_values(
@@ -244,6 +305,8 @@ final class AdminPage {
 			'granularityMin' => self::granularityMin(),
 			'emailChoices'   => \Reservant\Notifications\EmailCatalog::choices(),
 			'license'        => self::license(),
+			'screens'        => $this->navigation(),
+			'adminUrl'       => admin_url( 'admin.php' ),
 		);
 	}
 
@@ -276,12 +339,18 @@ final class AdminPage {
 	}
 
 	/**
-	 * "Bookings", with a pending-approval count bubble appended in the same markup wp-admin's own
-	 * menu items use (e.g. the Plugins update count) - computed with exactly one COUNT query, and
-	 * only here, so it never runs unless the Bookings submenu is actually being built.
+	 * The screen's name as the wp-admin MENU shows it. Identical to `screenTitle()` everywhere
+	 * except Bookings, which carries a pending-approval count bubble in the same markup wp-admin
+	 * uses for its own counts (e.g. the Plugins update count).
+	 *
+	 * The COUNT query runs only for that one entry, and only while the menu is being built.
 	 */
-	private function bookingsMenuTitle(): string {
-		$title = __( 'Bookings', 'reservant' );
+	private function menuTitle( string $screen ): string {
+		$title = self::screenTitle( $screen );
+		if ( 'bookings' !== $screen ) {
+			return $title;
+		}
+
 		$count = $this->pendingApprovalCount();
 		if ( $count <= 0 ) {
 			return $title;
@@ -291,6 +360,52 @@ final class AdminPage {
 			$title,
 			$count
 		);
+	}
+
+	/**
+	 * The rail the current user is entitled to, in menu order, as the SPA needs it.
+	 *
+	 * Built from `NAV` and filtered by the same capabilities `fullMenu()` passes to
+	 * `add_submenu_page()`, so the rail can never offer a screen wp-admin would refuse to render.
+	 * `pending` rides along on Bookings because the rail draws the same count the menu does.
+	 *
+	 * A staff-only viewer gets their single screen here too, so the SPA has one shape to read
+	 * rather than a special case.
+	 *
+	 * @return list<array{screen:string,slug:string,label:string,url:string,group:string,pending:int}>
+	 */
+	private function navigation(): array {
+		if ( ! current_user_can( 'reservant_manage_bookings' ) ) {
+			if ( ! current_user_can( 'reservant_view_own_calendar' ) ) {
+				return array();
+			}
+			return array(
+				array(
+					'screen'  => 'my-calendar',
+					'slug'    => 'reservant-my-calendar',
+					'label'   => self::screenTitle( 'my-calendar' ),
+					'url'     => admin_url( 'admin.php?page=reservant-my-calendar' ),
+					'group'   => 'today',
+					'pending' => 0,
+				),
+			);
+		}
+
+		$items = array();
+		foreach ( self::NAV as $entry ) {
+			if ( ! current_user_can( $entry['cap'] ) ) {
+				continue;
+			}
+			$items[] = array(
+				'screen'  => $entry['screen'],
+				'slug'    => $entry['slug'],
+				'label'   => self::screenTitle( $entry['screen'] ),
+				'url'     => admin_url( 'admin.php?page=' . $entry['slug'] ),
+				'group'   => $entry['group'],
+				'pending' => 'bookings' === $entry['screen'] ? $this->pendingApprovalCount() : 0,
+			);
+		}
+		return $items;
 	}
 
 	private function pendingApprovalCount(): int {

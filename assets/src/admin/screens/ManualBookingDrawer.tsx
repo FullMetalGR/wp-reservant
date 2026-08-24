@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
-import { Button, CheckboxControl, Modal, Notice, SelectControl, Spinner, TextControl } from '@wordpress/components';
+import { __, sprintf } from '@wordpress/i18n';
+import { Button, CheckboxControl, Modal, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import { addDays, format } from 'date-fns';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { bootConfig } from '../boot';
@@ -93,7 +93,16 @@ function SegmentsEditor( {
 	return (
 		<>
 			{ segments.map( ( segment, index ) => (
-				<div className="reservant-manual-booking-drawer__segment" key={ index }>
+				<div className="rv-panel rv-panel__body rv-stack rv-stack--tight" key={ index }>
+					{ segments.length > 1 && (
+						<span className="rv-caps">
+							{ sprintf(
+								/* translators: %d: position of this segment in the chain, starting at 1. */
+								__( 'Segment %d', 'reservant' ),
+								index + 1
+							) }
+						</span>
+					) }
 					<SelectControl
 						__next40pxDefaultSize
 						__nextHasNoMarginBottom
@@ -157,7 +166,7 @@ function AvailabilitySlots( {
 					{ __( 'No open times on this day.', 'reservant' ) }
 				</Notice>
 			) }
-			<div className="reservant-manual-booking-drawer__slots">
+			<div className="rv-slots">
 				{ ( query.data?.starts ?? [] ).map( ( start ) => (
 					<Button
 						key={ start.utc }
@@ -324,7 +333,21 @@ export function ManualBookingDrawer( { onClose, initialDate, initialResourceId }
 	}
 
 	return (
-		<Modal title={ __( 'New booking', 'reservant' ) } onRequestClose={ onClose } className="reservant-manual-booking-drawer">
+		<Modal
+			title={ __( 'New booking', 'reservant' ) }
+			onRequestClose={ onClose }
+			variant="drawer"
+			footer={
+				<>
+					<Button variant="primary" disabled={ ! canSubmit } isBusy={ manualBooking.isPending } onClick={ handleSubmit }>
+						{ __( 'Create booking', 'reservant' ) }
+					</Button>
+					<Button variant="tertiary" onClick={ onClose }>
+						{ __( 'Cancel', 'reservant' ) }
+					</Button>
+				</>
+			}
+		>
 			<TextControl
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
@@ -346,8 +369,10 @@ export function ManualBookingDrawer( { onClose, initialDate, initialResourceId }
 			/>
 
 			<h3>{ __( 'Available times', 'reservant' ) }</h3>
-			<p>{ `${ __( 'Times shown in', 'reservant' ) } ${ timezone }` }</p>
+			<p className="rv-faint">{ `${ __( 'Times shown in', 'reservant' ) } ${ timezone }` }</p>
 			<AvailabilitySlots query={ availabilityQuery } selected={ selectedStart } onSelect={ setSelectedStart } />
+
+			<h3>{ __( 'Customer', 'reservant' ) }</h3>
 
 			<CustomerFields
 				name={ name }
@@ -357,10 +382,6 @@ export function ManualBookingDrawer( { onClose, initialDate, initialResourceId }
 				onChangeEmail={ setEmail }
 				onChangePhone={ setPhone }
 			/>
-
-			<Button variant="primary" disabled={ ! canSubmit } isBusy={ manualBooking.isPending } onClick={ handleSubmit }>
-				{ __( 'Create booking', 'reservant' ) }
-			</Button>
 		</Modal>
 	);
 }

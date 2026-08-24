@@ -1,13 +1,14 @@
-import { createContext, useCallback, useContext, useMemo, useState } from '@wordpress/element';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from '@wordpress/element';
 import type { ReactNode } from 'react';
-import { SnackbarList } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
+import { CloseIcon } from './ui/feedback';
 
 export type ToastStatus = 'success' | 'error' | 'info';
 
 interface Toast {
 	id: string;
 	content: string;
+	status: ToastStatus;
 }
 
 export interface ToastContextValue {
@@ -19,10 +20,16 @@ const ToastContext = createContext< ToastContextValue | null >( null );
 
 let nextToastId = 0;
 
+/** How long a toast stays up before it takes itself away. */
+const DISMISS_AFTER_MS = 6000;
+
 /**
- * Wraps the SPA in a toast queue backed by `@wordpress/components`' own `SnackbarList` - the
- * native wp-admin notice look, dismissed automatically or by the user. Every booking mutation
- * (Task 15) reports its result through `useToasts()` rather than each screen rolling its own.
+ * The admin's toast queue. Every booking mutation reports its result through `useToasts()` rather
+ * than each screen rolling its own.
+ *
+ * A failure stays until it is dismissed. Everything else clears itself after
+ * `DISMISS_AFTER_MS` - an operator who has just been told a booking could not be cancelled needs
+ * that on screen until they have read it, and a timer does not know when that is.
  */
 export function ToastProvider( { children }: { children: ReactNode } ) {
 	const [ toasts, setToasts ] = useState< Toast[] >( [] );
@@ -35,7 +42,7 @@ export function ToastProvider( { children }: { children: ReactNode } ) {
 		nextToastId += 1;
 		const id = String( nextToastId );
 		const content = 'error' === status ? `${ __( 'Error', 'reservant' ) }: ${ message }` : message;
-		setToasts( ( current ) => [ ...current, { id, content } ] );
+		setToasts( ( current ) => [ ...current, { id, content, status } ] );
 	}, [] );
 
 	const value = useMemo< ToastContextValue >( () => ( { addToast } ), [ addToast ] );
@@ -43,8 +50,51 @@ export function ToastProvider( { children }: { children: ReactNode } ) {
 	return (
 		<ToastContext.Provider value={ value }>
 			{ children }
-			<SnackbarList notices={ toasts } onRemove={ removeToast } />
+			<ToastList toasts={ toasts } onRemove={ removeToast } />
 		</ToastContext.Provider>
+	);
+}
+
+function ToastList( { toasts, onRemove }: { toasts: Toast[]; onRemove: ( id: string ) => void } ) {
+	if ( 0 === toasts.length ) {
+		return null;
+	}
+	return (
+		<div className="rv-toasts">
+			{ toasts.map( ( toast ) => (
+				<ToastItem key={ toast.id } toast={ toast } onRemove={ onRemove } />
+			) ) }
+		</div>
+	);
+}
+
+function ToastItem( { toast, onRemove }: { toast: Toast; onRemove: ( id: string ) => void } ) {
+	useEffect( () => {
+		if ( 'error' === toast.status ) {
+			return;
+		}
+		const timer = window.setTimeout( () => onRemove( toast.id ), DISMISS_AFTER_MS );
+		return () => window.clearTimeout( timer );
+	}, [ toast.id, toast.status, onRemove ] );
+
+	return (
+		<div
+			className={ `rv-toast${ 'error' === toast.status ? ' rv-toast--error' : '' }` }
+			data-testid="snackbar"
+			// A result the operator did not ask to see has to reach them wherever they are looking;
+			// a failure interrupts, a confirmation waits its turn.
+			role={ 'error' === toast.status ? 'alert' : 'status' }
+		>
+			<span>{ toast.content }</span>
+			<button
+				type="button"
+				className="rv-btn rv-btn--quiet rv-btn--sm rv-spacer"
+				aria-label={ __( 'Dismiss', 'reservant' ) }
+				onClick={ () => onRemove( toast.id ) }
+			>
+				<CloseIcon />
+			</button>
+		</div>
 	);
 }
 

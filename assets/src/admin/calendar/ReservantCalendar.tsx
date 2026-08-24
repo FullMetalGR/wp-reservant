@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react';
 import { format, getDay, parse, startOfWeek } from 'date-fns';
 import { enUS } from 'date-fns/locale';
 import { __ } from '@wordpress/i18n';
@@ -18,22 +17,31 @@ const localizer = dateFnsLocalizer( { format, parse, startOfWeek, getDay, locale
 
 const NEUTRAL_COLOR = '#6b7280';
 
-// A compact, self-contained pill: opaque cream fill + dark amber text/border so it stays readable
-// at calendar-cell size regardless of which staff color (`colorFor()`) the event itself is sitting
-// on - matching the inline-`style` treatment `eventPropGetter` already gives `gap`/`occurrence`.
-const BADGE_STYLE: CSSProperties = {
-	display: 'inline-block',
-	marginRight: 4,
-	padding: '0 4px',
-	borderRadius: 3,
-	border: '1px solid #7a5900',
-	backgroundColor: '#fff3cd',
-	color: '#7a5900',
-	fontSize: 10,
-	lineHeight: '14px',
-	fontWeight: 700,
-	textTransform: 'uppercase',
-};
+/** Where the grid opens when no booking says otherwise. */
+const DEFAULT_OPENING_HOUR = 8;
+
+/**
+ * Where the day view is scrolled to when it first paints.
+ *
+ * Without this react-big-calendar opens at midnight, so an operator lands on eight empty hours and
+ * has to scroll before they can see a single booking - on the screen they look at most often, on
+ * every single load.
+ *
+ * The answer is the hour before the day's first booking, because that is where the working day
+ * actually starts and it differs per business. A day with nothing in it has no such hour, so it
+ * falls back to `DEFAULT_OPENING_HOUR`.
+ */
+export function openingTime( events: CalEvent[], date: Date ): Date {
+	const hours = events.map( ( event ) => event.start.getHours() );
+
+	// The hour of margin belongs to the DERIVED answer only. Applying it to the fallback as well
+	// would open an empty day at 07:00 while claiming the default is 08:00, and the clamp keeps a
+	// booking in the midnight hour from resolving to hour -1, which is the previous day.
+	const opening =
+		0 === hours.length ? DEFAULT_OPENING_HOUR : Math.max( 0, Math.min( 23, Math.min( ...hours ) - 1 ) );
+
+	return new Date( date.getFullYear(), date.getMonth(), date.getDate(), opening, 0, 0, 0 );
+}
 
 export interface CalendarSlot {
 	start: Date;
@@ -66,16 +74,20 @@ export function visibleEvents( events: CalEvent[], staffFilter: number | 'all' )
 	return events.filter( ( event ) => 'occurrence' === event.kind || event.resourceId === staffFilter );
 }
 
+// The "Pending" badge is styled in `_calendar.scss` as `.rv-cal-event__badge`. It has to stay
+// readable at cell size on top of ANY of the eight staff hues `colorFor()` may put behind it, which
+// is why it carries its own opaque fill rather than inheriting the event's.
+
 /** The event body: a status badge for an awaiting-approval booking, otherwise just the title. */
 function EventContent( { event }: EventProps< CalEvent > ) {
 	return (
-		<div className="reservant-cal-event__content">
+		<div className="rv-cal-event__content">
 			{ 'awaiting_approval' === event.status && (
-				<span className="reservant-cal-event__badge" style={ BADGE_STYLE }>
+				<span className="rv-cal-event__badge">
 					{ __( 'Pending', 'reservant' ) }
 				</span>
 			) }
-			<span className="reservant-cal-event__title">{ event.title }</span>
+			<span className="rv-cal-event__title">{ event.title }</span>
 		</div>
 	);
 }
@@ -159,6 +171,7 @@ export function ReservantCalendar( {
 
 	return (
 		<Calendar< CalEvent >
+			scrollToTime={ openingTime( visible, date ) }
 			localizer={ localizer }
 			events={ visible }
 			view={ view }

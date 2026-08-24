@@ -119,11 +119,14 @@ function stubApi( routes: LicenseRoutes ): void {
 }
 
 /**
- * Every query is scoped to the rendered container rather than `screen`, because
- * `@wordpress/components`' `Notice` mirrors its own text into `@wordpress/a11y`'s live region on
- * `document.body` - so every sentence here legitimately appears twice in the document, and an
- * unscoped `getByText` finds both. The `Modal` is the deliberate exception: it portals to
- * `document.body`, so its own queries go through `screen`.
+ * Every query is scoped to the rendered container rather than `screen`.
+ *
+ * It used to be forced: `@wordpress/components`' `Notice` mirrored its own text into
+ * `@wordpress/a11y`'s live region on `document.body`, so every sentence appeared twice in the
+ * document and an unscoped `getByText` matched both. Reservant's own `Notice` announces through
+ * `role` on the one element it renders and duplicates nothing, so the scoping is no longer load
+ * bearing - it is kept because a query that can only match the subtree under test is the stricter
+ * assertion, and because the toast queue does still render outside this container.
  */
 function renderScreen( ui: ReactElement ): HTMLElement {
 	const queryClient = new QueryClient( { defaultOptions: { queries: { retry: false }, mutations: { retry: false } } } );

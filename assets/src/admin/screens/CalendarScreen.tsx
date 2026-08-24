@@ -1,6 +1,6 @@
 import { useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Notice, SelectControl } from '@wordpress/components';
+import { Notice, SelectControl } from '../components/ui';
 import { addDays, format } from 'date-fns';
 import { bootConfig } from '../boot';
 import { useCalendar, useResources } from '../api/queries';
@@ -106,8 +106,8 @@ export function CalendarScreen() {
 	}
 
 	return (
-		<div className="reservant-calendar-screen">
-			<div className="reservant-calendar-toolbar">
+		<div className="rv-calendar-screen">
+			<div className="rv-calendar-toolbar">
 				<SelectControl
 					__next40pxDefaultSize
 					__nextHasNoMarginBottom

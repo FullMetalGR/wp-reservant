@@ -1,5 +1,5 @@
 import { __ } from '@wordpress/i18n';
-import { Button, Modal, Notice, Spinner } from '@wordpress/components';
+import { Button, Modal, Notice, Spinner } from '../components/ui';
 import type { UseMutationResult } from '@tanstack/react-query';
 import { bootConfig } from '../boot';
 import { useApprove, useBooking, useCancelBooking, useOutcome, useReject } from '../api/queries';
@@ -73,55 +73,111 @@ export function statusLabel( status: BookingStatus ): string {
 	return undefined === label ? status : label();
 }
 
+/**
+ * The chip a status wears.
+ *
+ * There are nine of these and hue alone cannot separate nine things - not for anybody, and
+ * certainly not for the roughly one person in twelve who cannot tell some of them apart at all. So
+ * the chip carries the state in its SHAPE first: dashed for anything provisional, a round marker
+ * for settled history, a square one for anything live. Colour agrees with the shape; it never
+ * carries the meaning on its own. See `_patterns.scss`.
+ */
+export function statusChipClass( status: BookingStatus ): string {
+	switch ( status ) {
+		case 'confirmed':
+			return 'rv-chip rv-chip--live';
+		// The only state blocked on the operator, and the only one allowed to shout.
+		case 'awaiting_approval':
+			return 'rv-chip rv-chip--attention';
+		// Nothing is settled yet and the slot is only held, so: dashed.
+		case 'pending':
+		case 'awaiting_payment':
+			return 'rv-chip rv-chip--provisional';
+		// Somebody was turned away. Worth seeing in a list at a glance.
+		case 'cancelled':
+		case 'rejected':
+		case 'no_show':
+			return 'rv-chip rv-chip--void';
+		// Settled history. It recedes.
+		case 'completed':
+		case 'expired':
+			return 'rv-chip rv-chip--past';
+		default:
+			return 'rv-chip';
+	}
+}
+
 /** The read-only half of the drawer: status/customer/total, the item table, the audit trail. */
 function BookingDetailBody( { booking, timezone }: { booking: BookingDetail; timezone: string } ) {
 	return (
 		<>
-			<p>
-				<strong>{ __( 'Status', 'reservant' ) }:</strong> { statusLabel( booking.status ) }
-			</p>
-			{ booking.customer_email && <p>{ booking.customer_email }</p> }
-			{ booking.customer_phone && <p>{ booking.customer_phone }</p> }
-			{ booking.rejection_reason && (
-				<p>
-					<strong>{ __( 'Rejection reason', 'reservant' ) }:</strong> { booking.rejection_reason }
-				</p>
-			) }
-			<p>
-				<strong>{ __( 'Total', 'reservant' ) }:</strong> { formatMoney( booking.total_minor, booking.currency ) }
-			</p>
+			<dl className="rv-facts">
+				<dt>{ __( 'Status', 'reservant' ) }</dt>
+				<dd>
+					<span className={ statusChipClass( booking.status ) }>{ statusLabel( booking.status ) }</span>
+				</dd>
+				<dt>{ __( 'Total', 'reservant' ) }</dt>
+				<dd>{ formatMoney( booking.total_minor, booking.currency ) }</dd>
+				{ booking.customer_email && (
+					<>
+						<dt>{ __( 'Email', 'reservant' ) }</dt>
+						<dd>{ booking.customer_email }</dd>
+					</>
+				) }
+				{ booking.customer_phone && (
+					<>
+						<dt>{ __( 'Phone', 'reservant' ) }</dt>
+						<dd>{ booking.customer_phone }</dd>
+					</>
+				) }
+				{ booking.rejection_reason && (
+					<>
+						<dt>{ __( 'Rejected because', 'reservant' ) }</dt>
+						<dd>{ booking.rejection_reason }</dd>
+					</>
+				) }
+			</dl>
 
-			<table className="reservant-booking-drawer__items">
-				<thead>
-					<tr>
-						<th>{ __( 'Service', 'reservant' ) }</th>
-						<th>{ __( 'Staff', 'reservant' ) }</th>
-						<th>{ __( 'Start', 'reservant' ) }</th>
-						<th>{ __( 'End', 'reservant' ) }</th>
-						<th>{ __( 'Price', 'reservant' ) }</th>
-					</tr>
-				</thead>
-				<tbody>
-					{ booking.items.map( ( item ) => (
-						<tr key={ item.id }>
-							<td>{ item.service_name ?? item.service_id }</td>
-							<td>{ item.resource_name ?? __( 'Any staff', 'reservant' ) }</td>
-							<td>{ utcToSite( item.start_utc, timezone ).toLocaleString() }</td>
-							<td>{ utcToSite( item.end_utc, timezone ).toLocaleString() }</td>
-							<td>{ formatMoney( item.price_minor, booking.currency ) }</td>
+			<h3>{ __( 'What was booked', 'reservant' ) }</h3>
+			<div className="rv-tablewrap">
+				<table className="rv-table">
+					<thead>
+						<tr>
+							<th>{ __( 'Service', 'reservant' ) }</th>
+							<th>{ __( 'Staff', 'reservant' ) }</th>
+							<th>{ __( 'Start', 'reservant' ) }</th>
+							<th>{ __( 'End', 'reservant' ) }</th>
+							<th className="rv-table__num">{ __( 'Price', 'reservant' ) }</th>
 						</tr>
-					) ) }
-				</tbody>
-			</table>
+					</thead>
+					<tbody>
+						{ booking.items.map( ( item ) => (
+							<tr key={ item.id }>
+								<td className="rv-table__strong">{ item.service_name ?? item.service_id }</td>
+								<td>{ item.resource_name ?? __( 'Any staff', 'reservant' ) }</td>
+								<td className="rv-num">{ utcToSite( item.start_utc, timezone ).toLocaleString() }</td>
+								<td className="rv-num">{ utcToSite( item.end_utc, timezone ).toLocaleString() }</td>
+								<td className="rv-table__num">{ formatMoney( item.price_minor, booking.currency ) }</td>
+							</tr>
+						) ) }
+					</tbody>
+				</table>
+			</div>
 
 			<h3>{ __( 'Audit trail', 'reservant' ) }</h3>
-			<ul className="reservant-booking-drawer__audit">
-				{ booking.audit.map( ( entry ) => (
-					<li key={ entry.id }>
-						{ entry.created_at } - { entry.actor } - { entry.action }
-					</li>
-				) ) }
-			</ul>
+			{ 0 === booking.audit.length ? (
+				<p className="rv-faint">{ __( 'Nothing has happened to this booking yet.', 'reservant' ) }</p>
+			) : (
+				<ul className="rv-log">
+					{ booking.audit.map( ( entry ) => (
+						<li className="rv-log__entry" key={ entry.id }>
+							<span className="rv-log__when rv-num">{ entry.created_at }</span>
+							<span className="rv-log__what">{ entry.action }</span>
+							<span className="rv-log__who">{ entry.actor }</span>
+						</li>
+					) ) }
+				</ul>
+			) }
 		</>
 	);
 }
@@ -139,10 +195,24 @@ interface BookingActionsProps {
 	onOutcome: ( value: 'completed' | 'no_show' ) => void;
 }
 
+/**
+ * Whether this caller can do anything at all to this booking right now.
+ *
+ * Asked before the footer is built rather than inside it: a `<BookingActions>` that renders no
+ * buttons is still an element, and the drawer would draw a bordered action bar with nothing in it.
+ */
+function hasAnyAction( caps: string[], booking: BookingDetail ): boolean {
+	return (
+		canDecide( caps, booking.status ) ||
+		canCancel( caps, booking.status ) ||
+		canMarkOutcome( caps, booking.status, hasStarted( booking ) )
+	);
+}
+
 /** The lifecycle action buttons, each gated by both the caller's caps and the booking's own status. */
 function BookingActions( { booking, caps, approve, reject, cancel, outcome, onApprove, onReject, onCancel, onOutcome }: BookingActionsProps ) {
 	return (
-		<div className="reservant-booking-drawer__actions">
+		<>
 			{ canDecide( caps, booking.status ) && (
 				<Button variant="primary" isBusy={ approve.isPending } onClick={ onApprove }>
 					{ __( 'Approve', 'reservant' ) }
@@ -168,7 +238,7 @@ function BookingActions( { booking, caps, approve, reject, cancel, outcome, onAp
 					</Button>
 				</>
 			) }
-		</div>
+		</>
 	);
 }
 
@@ -245,18 +315,12 @@ export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 		<Modal
 			title={ booking ? booking.customer_name : __( 'Booking', 'reservant' ) }
 			onRequestClose={ onClose }
-			className="reservant-booking-drawer"
-		>
-			{ bookingQuery.isLoading && <Spinner /> }
-			{ bookingQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load this booking.', 'reservant' ) }
-				</Notice>
-			) }
-
-			{ booking && (
-				<>
-					<BookingDetailBody booking={ booking } timezone={ timezone } />
+			variant="drawer"
+			// The actions are pinned rather than sitting under the audit trail: a booking with any
+			// history at all pushes them off the bottom, and Approve is the reason the drawer was
+			// opened.
+			footer={
+				booking && hasAnyAction( caps, booking ) ? (
 					<BookingActions
 						booking={ booking }
 						caps={ caps }
@@ -269,8 +333,17 @@ export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 						onCancel={ handleCancel }
 						onOutcome={ handleOutcome }
 					/>
-				</>
+				) : undefined
+			}
+		>
+			{ bookingQuery.isLoading && <Spinner /> }
+			{ bookingQuery.isError && (
+				<Notice status="error" isDismissible={ false }>
+					{ __( 'Could not load this booking.', 'reservant' ) }
+				</Notice>
 			) }
+
+			{ booking && <BookingDetailBody booking={ booking } timezone={ timezone } /> }
 		</Modal>
 	);
 }

@@ -21,15 +21,6 @@ jest.mock( '../../api/client', () => ( {
 
 const mockedApiFetch = apiFetch as jest.MockedFunction< typeof apiFetch >;
 
-/**
- * `ToastProvider`'s `SnackbarList` (`@wordpress/components`) animates with framer-motion, which
- * schedules a `requestAnimationFrame` callback that calls `window.scrollTo()` while measuring
- * layout - a method jsdom does not implement, so it logs a `console.error` that would otherwise
- * fail these tests under `@wordpress/jest-console`. This is a jsdom/framer-motion environment gap
- * triggered by any toast (both new describe blocks below add/remove exceptions, which toast on
- * success), not a behavior these tests are exercising, so it is stubbed out module-wide.
- */
-window.scrollTo = jest.fn();
 
 function renderWithClient( ui: ReactElement ) {
 	const queryClient = new QueryClient( { defaultOptions: { queries: { retry: false }, mutations: { retry: false } } } );
@@ -215,8 +206,8 @@ describe( 'StaffScreen - resource-scoped exceptions panel and cache invalidation
 
 		await selectTheOnlyResource();
 
-		const editorSection = container.querySelector( '.reservant-staff-screen__editor' ) as HTMLElement;
-		const businessSection = container.querySelector( '.reservant-staff-screen__business-blackouts' ) as HTMLElement;
+		const editorSection = within( container ).getByTestId( 'staff-editor' );
+		const businessSection = within( container ).getByTestId( 'staff-business-blackouts' );
 
 		// The resource-scoped row shows up under the resource panel, and the business-wide row does
 		// NOT leak into it - this is what a hardcoded "resource_id always omitted" regression breaks:
@@ -264,8 +255,8 @@ describe( 'StaffScreen - resource-scoped exceptions panel and cache invalidation
 
 		await selectTheOnlyResource();
 
-		const editorSection = container.querySelector( '.reservant-staff-screen__editor' ) as HTMLElement;
-		const businessSection = container.querySelector( '.reservant-staff-screen__business-blackouts' ) as HTMLElement;
+		const editorSection = within( container ).getByTestId( 'staff-editor' );
+		const businessSection = within( container ).getByTestId( 'staff-business-blackouts' );
 
 		expect( await within( editorSection ).findByText( '2026-08-20' ) ).toBeInTheDocument();
 

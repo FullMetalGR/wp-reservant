@@ -1,6 +1,6 @@
 import { useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Notice } from '@wordpress/components';
+import { Notice } from '../components/ui';
 import { addDays } from 'date-fns';
 import { bootConfig } from '../boot';
 import { useCalendar } from '../api/queries';
@@ -35,8 +35,8 @@ export function MyCalendarScreen() {
 	const step = 'day' === view ? 1 : 7;
 
 	return (
-		<div className="reservant-calendar-screen">
-			<div className="reservant-calendar-toolbar">
+		<div className="rv-calendar-screen">
+			<div className="rv-calendar-toolbar">
 				<CalendarNav
 					view={ view }
 					onChangeView={ setView }

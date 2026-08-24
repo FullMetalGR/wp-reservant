@@ -1,6 +1,6 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, ComboboxControl, Notice, SelectControl, Spinner, TextControl } from '@wordpress/components';
+import { Button, CheckboxControl, ComboboxControl, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import {
 	useAddException,
 	useExceptions,
@@ -59,14 +59,14 @@ interface WeeklyRulesEditorProps {
 /** 7 rows (one per weekday), each listing its own windows with an "Add window" button - Task 16 brief. */
 function WeeklyRulesEditor( { rules, onAdd, onRemove, onChange }: WeeklyRulesEditorProps ) {
 	return (
-		<div className="reservant-staff-screen__rules">
+		<div className="rv-stack rv-stack--tight">
 			{ WEEKDAYS.map( ( day ) => (
-				<div className="reservant-staff-screen__rules-day" key={ day.value }>
+				<div className="rv-panel rv-panel__body" key={ day.value }>
 					<strong>{ day.label }</strong>
 					{ rules
 						.filter( ( rule ) => rule.weekday === day.value )
 						.map( ( rule ) => (
-							<div className="reservant-staff-screen__rules-window" key={ rule.key }>
+							<div className="rv-row" key={ rule.key }>
 								<TextControl
 									__next40pxDefaultSize
 									__nextHasNoMarginBottom
@@ -120,7 +120,7 @@ function serviceChecklistLabel( service: Service ): string {
 
 function ServicesChecklist( { services, selectedIds, onToggle }: ServicesChecklistProps ) {
 	return (
-		<div className="reservant-staff-screen__services">
+		<div className="rv-stack rv-stack--tight">
 			{ services.map( ( service ) => (
 				<CheckboxControl
 					__nextHasNoMarginBottom
@@ -172,7 +172,7 @@ interface ExceptionsListProps {
 /** Backed by `useExceptions()` (`GET /admin/exceptions`, Task 16b) - a null `start_time` marks an all-day closure, matching `AvailabilityExceptionListItem`'s shape. */
 function ExceptionsList( { title, exceptions, onDelete, isBusy, isLoading }: ExceptionsListProps ) {
 	return (
-		<div className="reservant-staff-screen__exceptions">
+		<div className="rv-stack rv-stack--tight">
 			<h4>{ title }</h4>
 			{ isLoading && <Spinner /> }
 			{ ! isLoading && 0 === exceptions.length && <p>{ __( 'No dates on record.', 'reservant' ) }</p> }
@@ -213,7 +213,7 @@ interface AddExceptionFormProps {
 
 function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFormProps ) {
 	return (
-		<div className="reservant-staff-screen__add-exception">
+		<div className="rv-row">
 			<TextControl
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
@@ -283,42 +283,57 @@ interface StaffTableProps {
 }
 
 function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
+	if ( 0 === resources.length ) {
+		return (
+			<div className="rv-panel rv-empty">
+				<p className="rv-empty__title">{ __( 'No staff yet', 'reservant' ) }</p>
+				<p>{ __( 'Add the people who take bookings, then give each one their hours.', 'reservant' ) }</p>
+			</div>
+		);
+	}
+
 	return (
-		<table className="reservant-staff-table">
-			<thead>
-				<tr>
-					{ /* The id is what the block's appearance panel and the shortcode's
-					     staff="" attribute ask for - this table is the one place an owner can
-					     read it (Task 17). */ }
-					<th>{ __( 'ID', 'reservant' ) }</th>
-					<th>{ __( 'Name', 'reservant' ) }</th>
-					<th>{ __( 'Email', 'reservant' ) }</th>
-					<th>{ __( 'Status', 'reservant' ) }</th>
-				</tr>
-			</thead>
-			<tbody>
-				{ resources.map( ( resource ) => (
-					<tr
-						key={ resource.id }
-						className={
-							resource.id === selectedId ? 'reservant-staff-table__row reservant-staff-table__row--selected' : 'reservant-staff-table__row'
-						}
-						onClick={ () => onSelect( resource ) }
-					>
-						<td>{ resource.id }</td>
-						<td>
-							<RowSelectButton
-								label={ resource.name }
-								isSelected={ resource.id === selectedId }
-								onSelect={ () => onSelect( resource ) }
-							/>
-						</td>
-						<td>{ resource.email ?? '' }</td>
-						<td>{ 'active' === resource.status ? __( 'Active', 'reservant' ) : __( 'Inactive', 'reservant' ) }</td>
+		<div className="rv-tablewrap">
+			<table className="rv-table">
+				<thead>
+					<tr>
+						{ /* The id is what the block's appearance panel and the shortcode's
+						     staff="" attribute ask for - this table is the one place an owner can
+						     read it (Task 17). */ }
+						<th>{ __( 'ID', 'reservant' ) }</th>
+						<th>{ __( 'Name', 'reservant' ) }</th>
+						<th>{ __( 'Email', 'reservant' ) }</th>
+						<th>{ __( 'Status', 'reservant' ) }</th>
 					</tr>
-				) ) }
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{ resources.map( ( resource ) => (
+						<tr
+							key={ resource.id }
+							className={
+								resource.id === selectedId ? 'rv-table__row--pick rv-table__row--selected' : 'rv-table__row--pick'
+							}
+							onClick={ () => onSelect( resource ) }
+						>
+							<td className="rv-num">{ resource.id }</td>
+							<td>
+								<RowSelectButton
+									label={ resource.name }
+									isSelected={ resource.id === selectedId }
+									onSelect={ () => onSelect( resource ) }
+								/>
+							</td>
+							<td className="rv-mono">{ resource.email ?? '' }</td>
+							<td>
+								<span className={ 'active' === resource.status ? 'rv-chip rv-chip--live' : 'rv-chip rv-chip--past' }>
+									{ 'active' === resource.status ? __( 'Active', 'reservant' ) : __( 'Inactive', 'reservant' ) }
+								</span>
+							</td>
+						</tr>
+					) ) }
+				</tbody>
+			</table>
+		</div>
 	);
 }
 
@@ -499,7 +514,7 @@ export function StaffScreen() {
 	const canSave = '' !== form.name.trim();
 
 	return (
-		<div className="reservant-staff-screen">
+		<div className="rv-stack">
 			{ resourcesQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load staff.', 'reservant' ) }
@@ -524,7 +539,7 @@ export function StaffScreen() {
 
 			<StaffTable resources={ visibleResources } selectedId={ selectedId } onSelect={ selectResource } />
 
-			<div className="reservant-staff-screen__editor">
+			<div className="rv-panel rv-panel__body" data-testid="staff-editor">
 				<h2>{ null === selectedId ? __( 'New staff member', 'reservant' ) : __( 'Edit staff member', 'reservant' ) }</h2>
 
 				<TextControl
@@ -593,7 +608,7 @@ export function StaffScreen() {
 				) }
 			</div>
 
-			<div className="reservant-staff-screen__business-blackouts">
+			<div className="rv-stack rv-stack--tight" data-testid="staff-business-blackouts">
 				<h2>{ __( 'Business-wide blackouts', 'reservant' ) }</h2>
 				{ businessExceptionsQuery.isError && (
 					<Notice status="error" isDismissible={ false }>

@@ -1,6 +1,6 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, Modal, Notice, SelectControl, Spinner, TextControl, TextareaControl } from '@wordpress/components';
+import { Button, CheckboxControl, Modal, Notice, SelectControl, Spinner, TextControl, TextareaControl } from '../components/ui';
 import { bootConfig } from '../boot';
 import { isReferencedConflict } from '../api/client';
 import { useDeleteService, useSaveService, useSeatMaps, useServices } from '../api/queries';
@@ -138,46 +138,59 @@ interface ServicesTableProps {
 }
 
 function ServicesTable( { services, selectedId, onSelect }: ServicesTableProps ) {
+	if ( 0 === services.length ) {
+		return (
+			<div className="rv-panel rv-empty">
+				<p className="rv-empty__title">{ __( 'No services yet', 'reservant' ) }</p>
+				<p>{ __( 'A service is the thing a customer books. Add the first one below.', 'reservant' ) }</p>
+			</div>
+		);
+	}
+
 	return (
-		<table className="reservant-services-table">
-			<thead>
-				<tr>
-					{ /* The id is what the block's appearance panel and the shortcode's
-					     service="" attribute ask for - this table is the one place an owner
-					     can read it (Task 17). */ }
-					<th>{ __( 'ID', 'reservant' ) }</th>
-					<th>{ __( 'Name', 'reservant' ) }</th>
-					<th>{ __( 'Type', 'reservant' ) }</th>
-					<th>{ __( 'Duration/Capacity', 'reservant' ) }</th>
-					<th>{ __( 'Status', 'reservant' ) }</th>
-				</tr>
-			</thead>
-			<tbody>
-				{ services.map( ( service ) => (
-					<tr
-						key={ service.id }
-						className={
-							service.id === selectedId
-								? 'reservant-services-table__row reservant-services-table__row--selected'
-								: 'reservant-services-table__row'
-						}
-						onClick={ () => onSelect( service ) }
-					>
-						<td>{ service.id }</td>
-						<td>
-							<RowSelectButton
-								label={ service.name }
-								isSelected={ service.id === selectedId }
-								onSelect={ () => onSelect( service ) }
-							/>
-						</td>
-						<td>{ 'appointment' === service.type ? __( 'Appointment', 'reservant' ) : __( 'Event', 'reservant' ) }</td>
-						<td>{ 'appointment' === service.type ? `${ service.duration_min } min` : service.capacity }</td>
-						<td>{ 'active' === service.status ? __( 'Active', 'reservant' ) : __( 'Inactive', 'reservant' ) }</td>
+		<div className="rv-tablewrap">
+			<table className="rv-table">
+				<thead>
+					<tr>
+						{ /* The id is what the block's appearance panel and the shortcode's
+						     service="" attribute ask for - this table is the one place an owner
+						     can read it (Task 17). */ }
+						<th>{ __( 'ID', 'reservant' ) }</th>
+						<th>{ __( 'Name', 'reservant' ) }</th>
+						<th>{ __( 'Type', 'reservant' ) }</th>
+						<th>{ __( 'Duration/Capacity', 'reservant' ) }</th>
+						<th>{ __( 'Status', 'reservant' ) }</th>
 					</tr>
-				) ) }
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{ services.map( ( service ) => (
+						<tr
+							key={ service.id }
+							className={
+								service.id === selectedId ? 'rv-table__row--pick rv-table__row--selected' : 'rv-table__row--pick'
+							}
+							onClick={ () => onSelect( service ) }
+						>
+							<td className="rv-num">{ service.id }</td>
+							<td>
+								<RowSelectButton
+									label={ service.name }
+									isSelected={ service.id === selectedId }
+									onSelect={ () => onSelect( service ) }
+								/>
+							</td>
+							<td>{ 'appointment' === service.type ? __( 'Appointment', 'reservant' ) : __( 'Event', 'reservant' ) }</td>
+							<td>{ 'appointment' === service.type ? `${ service.duration_min } min` : service.capacity }</td>
+							<td>
+								<span className={ 'active' === service.status ? 'rv-chip rv-chip--live' : 'rv-chip rv-chip--past' }>
+									{ 'active' === service.status ? __( 'Active', 'reservant' ) : __( 'Inactive', 'reservant' ) }
+								</span>
+							</td>
+						</tr>
+					) ) }
+				</tbody>
+			</table>
+		</div>
 	);
 }
 
@@ -293,7 +306,7 @@ export function ServicesScreen() {
 	const canSave = '' !== form.name.trim();
 
 	return (
-		<div className="reservant-services-screen">
+		<div className="rv-stack">
 			{ servicesQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load services.', 'reservant' ) }
@@ -318,7 +331,7 @@ export function ServicesScreen() {
 
 			<ServicesTable services={ services } selectedId={ selectedId } onSelect={ selectService } />
 
-			<div className="reservant-services-screen__editor">
+			<div className="rv-panel rv-panel__body">
 				<h2>{ null === selectedId ? __( 'New service', 'reservant' ) : __( 'Edit service', 'reservant' ) }</h2>
 
 				<TextControl

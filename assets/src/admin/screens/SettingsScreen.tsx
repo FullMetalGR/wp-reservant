@@ -1,6 +1,6 @@
 import { useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, Modal, Notice, Spinner, TextControl } from '@wordpress/components';
+import { Button, CheckboxControl, Modal, Notice, Spinner, TextControl } from '../components/ui';
 import {
 	useActivateLicense,
 	useDeactivateLicense,
@@ -222,7 +222,7 @@ function LicenseFacts( { license, timezone }: { license: LicenseStatus; timezone
 	}
 
 	return (
-		<dl className="reservant-license__facts">
+		<dl className="rv-facts">
 			<dt>{ __( 'Status', 'reservant' ) }</dt>
 			<dd>{ stateLabel( license.state ) }</dd>
 			{ '' !== license.masked_key && (
@@ -335,7 +335,7 @@ function LicenseSection() {
 	}
 
 	return (
-		<section className="reservant-license">
+		<section className="rv-panel rv-panel__body rv-stack rv-stack--tight">
 			<h2>{ __( 'License', 'reservant' ) }</h2>
 
 			{ licenseQuery.isError && (
@@ -350,7 +350,7 @@ function LicenseSection() {
 					<Notice status={ 'active' === license.state ? 'success' : 'warning' } isDismissible={ false }>
 						{ stateMessage( license.state ) }
 					</Notice>
-					{ ! license.active && <p className="reservant-license__frozen">{ FROZEN_HELP }</p> }
+					{ ! license.active && <p className="rv-notice rv-notice--warning">{ FROZEN_HELP }</p> }
 
 					<LicenseFacts license={ license } timezone={ timezone } />
 
@@ -456,7 +456,7 @@ export function SettingsScreen() {
 	const canSave = currencyValid && checkoutValid && approvalValid && paymentValid && reminderValid;
 
 	return (
-		<div className="reservant-settings-screen">
+		<div className="rv-stack">
 			<LicenseSection />
 
 			{ settingsQuery.isError && (
@@ -518,7 +518,7 @@ export function SettingsScreen() {
 						onChange={ ( value ) => patchForm( { reminderLeadHours: value } ) }
 					/>
 
-					<fieldset className="reservant-settings-emails">
+					<fieldset className="rv-stack rv-stack--tight">
 						<legend>{ __( 'Emails', 'reservant' ) }</legend>
 						<p>{ EMAILS_HELP }</p>
 						{ emailChoices.map( ( choice ) => (

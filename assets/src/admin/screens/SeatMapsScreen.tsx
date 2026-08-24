@@ -1,6 +1,6 @@
 import { useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Button, Notice, Spinner, TextControl, TextareaControl } from '@wordpress/components';
+import { Button, Notice, Spinner, TextControl, TextareaControl } from '../components/ui';
 import { isReferencedConflict } from '../api/client';
 import { useSaveSeatMap, useSeatMaps } from '../api/queries';
 import type { Seat, SeatMap } from '../api/types';
@@ -76,38 +76,47 @@ interface SeatMapListProps {
 
 function SeatMapList( { seatMaps, selectedId, lockedIds, onSelect, onNew }: SeatMapListProps ) {
 	return (
-		<div className="reservant-seatmaps-screen__list">
+		<div className="rv-stack rv-stack--tight">
 			<Button variant="primary" onClick={ onNew }>
 				{ __( 'New seat map', 'reservant' ) }
 			</Button>
-			<table className="reservant-seatmaps-table">
-				<thead>
-					<tr>
-						<th>{ __( 'Name', 'reservant' ) }</th>
-						<th>{ __( 'Seats', 'reservant' ) }</th>
-						<th>{ __( 'Status', 'reservant' ) }</th>
-					</tr>
-				</thead>
-				<tbody>
-					{ seatMaps.map( ( map ) => (
-						<tr
-							key={ map.id }
-							className={
-								map.id === selectedId
-									? 'reservant-seatmaps-table__row reservant-seatmaps-table__row--selected'
-									: 'reservant-seatmaps-table__row'
-							}
-							onClick={ () => onSelect( map.id ) }
-						>
-							<td>
-								<RowSelectButton label={ map.name } isSelected={ map.id === selectedId } onSelect={ () => onSelect( map.id ) } />
-							</td>
-							<td>{ map.seats.length }</td>
-							<td>{ lockedIds.has( map.id ) ? __( 'Locked (in use)', 'reservant' ) : __( 'Editable', 'reservant' ) }</td>
-						</tr>
-					) ) }
-				</tbody>
-			</table>
+			{ 0 === seatMaps.length ? (
+				<div className="rv-panel rv-empty">
+					<p className="rv-empty__title">{ __( 'No seat maps yet', 'reservant' ) }</p>
+					<p>{ __( 'A seat map gives an event named seats instead of a headcount.', 'reservant' ) }</p>
+				</div>
+			) : (
+				<div className="rv-tablewrap">
+					<table className="rv-table">
+						<thead>
+							<tr>
+								<th>{ __( 'Name', 'reservant' ) }</th>
+								<th className="rv-table__num">{ __( 'Seats', 'reservant' ) }</th>
+								<th>{ __( 'Status', 'reservant' ) }</th>
+							</tr>
+						</thead>
+						<tbody>
+							{ seatMaps.map( ( map ) => (
+								<tr
+									key={ map.id }
+									className={ map.id === selectedId ? 'rv-table__row--pick rv-table__row--selected' : 'rv-table__row--pick' }
+									onClick={ () => onSelect( map.id ) }
+								>
+									<td>
+										<RowSelectButton label={ map.name } isSelected={ map.id === selectedId } onSelect={ () => onSelect( map.id ) } />
+									</td>
+									<td className="rv-table__num">{ map.seats.length }</td>
+									<td>
+										<span className={ lockedIds.has( map.id ) ? 'rv-chip rv-chip--past' : 'rv-chip' }>
+											{ lockedIds.has( map.id ) ? __( 'Locked (in use)', 'reservant' ) : __( 'Editable', 'reservant' ) }
+										</span>
+									</td>
+								</tr>
+							) ) }
+						</tbody>
+					</table>
+				</div>
+			) }
 		</div>
 	);
 }
@@ -196,7 +205,7 @@ export function SeatMapsScreen() {
 	const canSave = '' !== name.trim() && '' !== spec.trim() && ! isLocked;
 
 	return (
-		<div className="reservant-seatmaps-screen">
+		<div className="rv-stack">
 			{ seatMapsQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load seat maps.', 'reservant' ) }
@@ -206,7 +215,7 @@ export function SeatMapsScreen() {
 
 			<SeatMapList seatMaps={ seatMaps } selectedId={ selectedId } lockedIds={ lockedIds } onSelect={ selectMap } onNew={ startNew } />
 
-			<div className="reservant-seatmaps-screen__editor">
+			<div className="rv-panel rv-panel__body">
 				<h2>{ null === selectedId ? __( 'New seat map', 'reservant' ) : __( 'Edit seat map', 'reservant' ) }</h2>
 
 				{ isLocked && (

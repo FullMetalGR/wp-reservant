@@ -12,6 +12,28 @@ interface EmailChoice {
   label: string;
 }
 
+/**
+ * One entry in the navigation rail, as `Admin\AdminPage::navigation()` built it.
+ *
+ * The rail is bootstrapped rather than written here for the reason `emailChoices` is: PHP already
+ * decides the order, the labels and which capability each screen needs, and a second copy in
+ * TypeScript would be a copy that drifts. It also means the rail can only ever offer screens
+ * wp-admin would actually render for this user.
+ */
+export interface NavEntry {
+  /** The `data-screen` value this entry renders. */
+  screen: string;
+  /** Its wp-admin page slug, e.g. `reservant-bookings`. */
+  slug: string;
+  label: string;
+  /** The real wp-admin URL, so the entry works as a link and survives a hard refresh. */
+  url: string;
+  /** `today` for the work of the day, `setup` for what you configure once. Sorts the rail only. */
+  group: string;
+  /** Bookings waiting on a decision. Zero everywhere except Bookings. */
+  pending: number;
+}
+
 export interface BootConfig {
   restRoot: string;
   nonce: string;
@@ -34,6 +56,10 @@ export interface BootConfig {
    * answer falls back to `GET /admin/license`; a screen that does not, ignores it.
    */
   license: LicenseStatus | null;
+  /** The rail, in order, already filtered to what this user may open. */
+  screens: NavEntry[];
+  /** `admin.php`, absolute. The one URL the SPA needs to build a route it can push. */
+  adminUrl: string;
 }
 
 declare global {

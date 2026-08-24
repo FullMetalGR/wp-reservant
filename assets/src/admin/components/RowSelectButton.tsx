@@ -1,4 +1,4 @@
-import { Button } from '@wordpress/components';
+import { Button } from './ui';
 import type { MouseEvent } from 'react';
 
 export interface RowSelectButtonProps {

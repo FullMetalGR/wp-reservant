@@ -1,11 +1,11 @@
 import { useMemo, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, ButtonGroup, Notice, SelectControl, Spinner, TextControl } from '@wordpress/components';
+import { Button, ButtonGroup, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import { bootConfig } from '../boot';
 import { useBookings, useResources, useServices } from '../api/queries';
 import type { ActiveStatus, BookingFilters, BookingListResponse, BookingSummary, Resource, Service } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
-import { BookingDrawer, statusLabel } from './BookingDrawer';
+import { BookingDrawer, statusChipClass, statusLabel } from './BookingDrawer';
 import { formatMoney, utcToSite } from '../../shared';
 
 const PER_PAGE = 20;
@@ -75,7 +75,8 @@ function catalogFilterLabel( name: string, status: ActiveStatus ): string {
 /** The date range, status, staff, service and search filters, plus the "Approval inbox" preset. */
 function BookingsFilterBar( { state, resources = [], services = [], onChange, onApprovalInbox }: FilterBarProps ) {
 	return (
-		<div className="reservant-bookings-screen__toolbar">
+		<div className="rv-stack rv-stack--tight">
+			<div className="rv-grid">
 			<TextControl
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
@@ -135,9 +136,17 @@ function BookingsFilterBar( { state, resources = [], services = [], onChange, on
 				value={ state.search }
 				onChange={ ( value ) => onChange( { search: value } ) }
 			/>
-			<Button variant={ 'awaiting_approval' === state.status ? 'primary' : 'secondary' } onClick={ onApprovalInbox }>
-				{ __( 'Approval inbox', 'reservant' ) }
-			</Button>
+			</div>
+
+			{ /* A preset, not a filter, so it sits below the fields rather than in among them. */ }
+			<div className="rv-row">
+				<Button
+					variant={ 'awaiting_approval' === state.status ? 'primary' : 'secondary' }
+					onClick={ onApprovalInbox }
+				>
+					{ __( 'Approval inbox', 'reservant' ) }
+				</Button>
+			</div>
 		</div>
 	);
 }
@@ -152,31 +161,50 @@ interface BookingsTableProps {
 /** The plain (no `DataViews`) results table - a row click hash-routes to that booking's drawer. */
 function BookingsTable( { bookings = [], timezone, onRowClick }: BookingsTableProps ) {
 	return (
-		<table className="reservant-bookings-table">
-			<thead>
-				<tr>
-					<th>{ __( 'Customer', 'reservant' ) }</th>
-					<th>{ __( 'Status', 'reservant' ) }</th>
-					<th>{ __( 'When', 'reservant' ) }</th>
-					<th>{ __( 'Total', 'reservant' ) }</th>
-				</tr>
-			</thead>
-			<tbody>
-				{ bookings.map( ( booking ) => {
-					const start = summaryStart( booking );
-					return (
-						<tr key={ booking.uuid } className="reservant-bookings-table__row" onClick={ () => onRowClick( booking.uuid ) }>
-							<td>
-								<RowSelectButton label={ booking.customer_name } onSelect={ () => onRowClick( booking.uuid ) } />
-							</td>
-							<td>{ statusLabel( booking.status ) }</td>
-							<td>{ null === start ? '' : utcToSite( start, timezone ).toLocaleString() }</td>
-							<td>{ formatMoney( booking.total_minor, booking.currency ) }</td>
-						</tr>
-					);
-				} ) }
-			</tbody>
-		</table>
+		<div className="rv-tablewrap">
+			<table className="rv-table">
+				<thead>
+					<tr>
+						<th>{ __( 'Customer', 'reservant' ) }</th>
+						<th>{ __( 'Status', 'reservant' ) }</th>
+						<th>{ __( 'When', 'reservant' ) }</th>
+						<th className="rv-table__num">{ __( 'Total', 'reservant' ) }</th>
+					</tr>
+				</thead>
+				<tbody>
+					{ bookings.map( ( booking ) => {
+						const start = summaryStart( booking );
+						// A cancelled or rejected booking is struck through and faded rather than
+						// recoloured, so the row reads as void even with the colour taken away.
+						const isVoid = 'cancelled' === booking.status || 'rejected' === booking.status;
+						return (
+							<tr
+								key={ booking.uuid }
+								className={ isVoid ? 'rv-table__row--void' : undefined }
+								onClick={ () => onRowClick( booking.uuid ) }
+							>
+								<td className="rv-table__strong">
+									<RowSelectButton label={ booking.customer_name } onSelect={ () => onRowClick( booking.uuid ) } />
+								</td>
+								<td>
+									<span className={ statusChipClass( booking.status ) }>{ statusLabel( booking.status ) }</span>
+								</td>
+								<td className="rv-mono">
+									{ null === start ? '' : utcToSite( start, timezone ).toLocaleString() }
+								</td>
+								<td className="rv-table__num">{ formatMoney( booking.total_minor, booking.currency ) }</td>
+							</tr>
+						);
+					} ) }
+				</tbody>
+			</table>
+			{ 0 === bookings.length && (
+				<div className="rv-empty">
+					<div className="rv-empty__title">{ __( 'No bookings match', 'reservant' ) }</div>
+					{ __( 'Widen the dates, or clear a filter.', 'reservant' ) }
+				</div>
+			) }
+		</div>
 	);
 }
 
@@ -193,7 +221,7 @@ function BookingsPager( { page, totalPages, onPrevious, onNext }: PagerProps ) {
 			<Button disabled={ page <= 1 } onClick={ onPrevious }>
 				{ __( 'Previous', 'reservant' ) }
 			</Button>
-			<span className="reservant-bookings-screen__page">
+			<span className="rv-faint rv-mono">
 				{ sprintf(
 					/* translators: 1: current page, 2: total pages. */
 					__( 'Page %1$d of %2$d', 'reservant' ),
@@ -255,7 +283,7 @@ export function BookingsScreen( { id }: BookingsScreenProps ) {
 	const servicesQuery = useServices();
 
 	return (
-		<div className="reservant-bookings-screen">
+		<div className="rv-stack">
 			<BookingsFilterBar
 				state={ filterState }
 				resources={ resourcesQuery.data }

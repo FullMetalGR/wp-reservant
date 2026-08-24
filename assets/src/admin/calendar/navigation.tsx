@@ -1,5 +1,5 @@
 import { __ } from '@wordpress/i18n';
-import { Button, ButtonGroup } from '@wordpress/components';
+import { Button, ButtonGroup, SegmentedControl } from '../components/ui';
 import { addDays, format, startOfWeek } from 'date-fns';
 import { siteNow } from '../../shared';
 
@@ -32,18 +32,23 @@ interface CalendarNavProps {
 	onToday: () => void;
 }
 
+// Labels are thunks, not strings: this is module scope, and `__()` called here would be evaluated
+// before the locale is loaded and cache the English forever.
+const VIEW_OPTIONS: readonly { value: CalView; label: () => string }[] = [
+	{ value: 'week', label: () => __( 'Week', 'reservant' ) },
+	{ value: 'day', label: () => __( 'Day', 'reservant' ) },
+];
+
 /** The week/day toggle plus Previous/Today/Next date nav - shared by `CalendarScreen` and `MyCalendarScreen`. */
 export function CalendarNav( { view, onChangeView, onNavigate, onToday }: CalendarNavProps ) {
 	return (
 		<>
-			<ButtonGroup>
-				<Button variant={ 'week' === view ? 'primary' : 'secondary' } onClick={ () => onChangeView( 'week' ) }>
-					{ __( 'Week', 'reservant' ) }
-				</Button>
-				<Button variant={ 'day' === view ? 'primary' : 'secondary' } onClick={ () => onChangeView( 'day' ) }>
-					{ __( 'Day', 'reservant' ) }
-				</Button>
-			</ButtonGroup>
+			<SegmentedControl< CalView >
+				label={ __( 'Calendar view', 'reservant' ) }
+				value={ view }
+				options={ VIEW_OPTIONS.map( ( option ) => ( { ...option, label: option.label() } ) ) }
+				onChange={ onChangeView }
+			/>
 			<ButtonGroup>
 				<Button onClick={ () => onNavigate( -1 ) }>{ __( 'Previous', 'reservant' ) }</Button>
 				<Button onClick={ onToday }>{ __( 'Today', 'reservant' ) }</Button>

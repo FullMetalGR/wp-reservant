@@ -1,6 +1,6 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, Modal, Notice, SelectControl, Spinner, TextControl } from '@wordpress/components';
+import { Button, Modal, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import { bootConfig } from '../boot';
 import { isReferencedConflict } from '../api/client';
 import { useCancelOccurrence, useOccurrences, useSaveOccurrence, useServices } from '../api/queries';
@@ -39,35 +39,55 @@ interface OccurrencesTableProps {
 }
 
 function OccurrencesTable( { occurrences, timezone, onCancel }: OccurrencesTableProps ) {
+	if ( 0 === occurrences.length ) {
+		return (
+			<div className="rv-panel rv-empty">
+				<p className="rv-empty__title">{ __( 'No dates scheduled yet', 'reservant' ) }</p>
+				<p>{ __( 'Add one below and it becomes bookable straight away.', 'reservant' ) }</p>
+			</div>
+		);
+	}
+
 	return (
-		<table className="reservant-events-table">
-			<thead>
-				<tr>
-					<th>{ __( 'Start', 'reservant' ) }</th>
-					<th>{ __( 'End', 'reservant' ) }</th>
-					<th>{ __( 'Booked / Capacity', 'reservant' ) }</th>
-					<th>{ __( 'Status', 'reservant' ) }</th>
-					<th />
-				</tr>
-			</thead>
-			<tbody>
-				{ occurrences.map( ( occurrence ) => (
-					<tr key={ occurrence.id }>
-						<td>{ utcToSite( occurrence.start_utc, timezone ).toLocaleString() }</td>
-						<td>{ utcToSite( occurrence.end_utc, timezone ).toLocaleString() }</td>
-						<td>{ `${ occurrence.booked } / ${ occurrence.capacity }` }</td>
-						<td>{ 'active' === occurrence.status ? __( 'Active', 'reservant' ) : __( 'Cancelled', 'reservant' ) }</td>
-						<td>
-							{ 'active' === occurrence.status && (
-								<Button variant="tertiary" isDestructive onClick={ () => onCancel( occurrence ) }>
-									{ __( 'Cancel', 'reservant' ) }
-								</Button>
-							) }
-						</td>
+		<div className="rv-tablewrap">
+			<table className="rv-table">
+				<thead>
+					<tr>
+						<th>{ __( 'Start', 'reservant' ) }</th>
+						<th>{ __( 'End', 'reservant' ) }</th>
+						<th className="rv-table__num">{ __( 'Booked / Capacity', 'reservant' ) }</th>
+						<th>{ __( 'Status', 'reservant' ) }</th>
+						<th />
 					</tr>
-				) ) }
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{ occurrences.map( ( occurrence ) => {
+						const cancelled = 'active' !== occurrence.status;
+						return (
+							<tr key={ occurrence.id } className={ cancelled ? 'rv-table__row--void' : undefined }>
+								<td className="rv-table__strong rv-num">
+									{ utcToSite( occurrence.start_utc, timezone ).toLocaleString() }
+								</td>
+								<td className="rv-num">{ utcToSite( occurrence.end_utc, timezone ).toLocaleString() }</td>
+								<td className="rv-table__num">{ `${ occurrence.booked } / ${ occurrence.capacity }` }</td>
+								<td>
+									<span className={ cancelled ? 'rv-chip rv-chip--void' : 'rv-chip rv-chip--live' }>
+										{ cancelled ? __( 'Cancelled', 'reservant' ) : __( 'Active', 'reservant' ) }
+									</span>
+								</td>
+								<td>
+									{ ! cancelled && (
+										<Button variant="tertiary" isDestructive onClick={ () => onCancel( occurrence ) }>
+											{ __( 'Cancel', 'reservant' ) }
+										</Button>
+									) }
+								</td>
+							</tr>
+						);
+					} ) }
+				</tbody>
+			</table>
+		</div>
 	);
 }
 
@@ -106,6 +126,7 @@ export function EventsScreen() {
 
 	const selectedService = ( servicesQuery.data ?? [] ).find( ( service ) => service.id === serviceId ) ?? null;
 	const needsCapacity = null !== selectedService && null === selectedService.seat_map_id;
+	const hasEventService = ( servicesQuery.data ?? [] ).some( ( service ) => 'event' === service.type );
 
 	function patchAddForm( patch: Partial< AddOccurrenceFormState > ): void {
 		setAddForm( ( current ) => ( { ...current, ...patch } ) );
@@ -156,7 +177,7 @@ export function EventsScreen() {
 	const canAdd = 0 !== serviceId && '' !== addForm.date.trim() && ( ! needsCapacity || '' !== addForm.capacity.trim() );
 
 	return (
-		<div className="reservant-events-screen">
+		<div className="rv-stack">
 			{ servicesQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load services.', 'reservant' ) }
@@ -171,6 +192,17 @@ export function EventsScreen() {
 				options={ eventServiceOptions( servicesQuery.data ?? [] ) }
 				onChange={ ( value ) => setServiceId( Number( value ) ) }
 			/>
+
+			{ 0 === serviceId && ! servicesQuery.isLoading && (
+				<div className="rv-panel rv-empty">
+					<p className="rv-empty__title">{ __( 'Pick an event', 'reservant' ) }</p>
+					<p>
+						{ hasEventService
+							? __( 'Its scheduled dates, and how full each one is, appear here.', 'reservant' )
+							: __( 'There are no event services yet. Create one under Services first.', 'reservant' ) }
+					</p>
+				</div>
+			) }
 
 			{ 0 !== serviceId && (
 				<>
@@ -193,49 +225,62 @@ export function EventsScreen() {
 						onCancel={ ( occurrence ) => setCancelTarget( occurrence ) }
 					/>
 
-					<h3>{ __( 'Add an occurrence', 'reservant' ) }</h3>
-					<p>{ `${ __( 'Times are entered in', 'reservant' ) } ${ timezone }` }</p>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="date"
-						label={ __( 'Date', 'reservant' ) }
-						value={ addForm.date }
-						onChange={ ( value ) => patchAddForm( { date: value } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="time"
-						label={ __( 'Start time', 'reservant' ) }
-						value={ addForm.startTime }
-						onChange={ ( value ) => patchAddForm( { startTime: value } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="time"
-						label={ __( 'End time', 'reservant' ) }
-						value={ addForm.endTime }
-						onChange={ ( value ) => patchAddForm( { endTime: value } ) }
-					/>
-					{ needsCapacity && (
-						<TextControl
-							__next40pxDefaultSize
-							__nextHasNoMarginBottom
-							type="number"
-							min={ 1 }
-							label={ __( 'Capacity', 'reservant' ) }
-							value={ addForm.capacity }
-							onChange={ ( value ) => patchAddForm( { capacity: value } ) }
-						/>
-					) }
-					{ ! needsCapacity && null !== selectedService && (
-						<p>{ __( 'Capacity is derived from this event\'s seat map.', 'reservant' ) }</p>
-					) }
-					<Button variant="primary" disabled={ ! canAdd } isBusy={ saveOccurrence.isPending } onClick={ handleAdd }>
-						{ __( 'Add occurrence', 'reservant' ) }
-					</Button>
+					<div className="rv-panel">
+						<div className="rv-panel__head">
+							<span className="rv-panel__title">{ __( 'Add an occurrence', 'reservant' ) }</span>
+							<span className="rv-faint">{ `${ __( 'Times are entered in', 'reservant' ) } ${ timezone }` }</span>
+						</div>
+						<div className="rv-panel__body rv-stack">
+							<div className="rv-grid">
+								<TextControl
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									type="date"
+									label={ __( 'Date', 'reservant' ) }
+									value={ addForm.date }
+									onChange={ ( value ) => patchAddForm( { date: value } ) }
+								/>
+								<TextControl
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									type="time"
+									label={ __( 'Start time', 'reservant' ) }
+									value={ addForm.startTime }
+									onChange={ ( value ) => patchAddForm( { startTime: value } ) }
+								/>
+								<TextControl
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									type="time"
+									label={ __( 'End time', 'reservant' ) }
+									value={ addForm.endTime }
+									onChange={ ( value ) => patchAddForm( { endTime: value } ) }
+								/>
+								{ needsCapacity && (
+									<TextControl
+										__next40pxDefaultSize
+										__nextHasNoMarginBottom
+										type="number"
+										min={ 1 }
+										label={ __( 'Capacity', 'reservant' ) }
+										help={
+											null === selectedService
+												? undefined
+												: __( 'How many people can book this date.', 'reservant' )
+										}
+										value={ addForm.capacity }
+										onChange={ ( value ) => patchAddForm( { capacity: value } ) }
+									/>
+								) }
+							</div>
+							{ ! needsCapacity && null !== selectedService && (
+								<p className="rv-faint">{ __( 'Capacity is derived from this event\'s seat map.', 'reservant' ) }</p>
+							) }
+							<Button variant="primary" disabled={ ! canAdd } isBusy={ saveOccurrence.isPending } onClick={ handleAdd }>
+								{ __( 'Add occurrence', 'reservant' ) }
+							</Button>
+						</div>
+					</div>
 				</>
 			) }
 
