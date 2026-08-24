@@ -33,8 +33,15 @@ final class LocalKeyLicense implements LicenseManager {
 	/**
 	 * SHA-256 of the one built-in key. The plaintext is deliberately NOT in this repository: a key
 	 * committed next to its own check is a key every customer has.
+	 *
+	 * The hash this replaces was generated before its plaintext was written down anywhere, which
+	 * made the built-in key unusable and left the demo site relying on a hash patched into the zip
+	 * at packaging time and never committed. Every rebuild from a clean checkout silently
+	 * un-licensed that site, and the symptom - settings writes answering 403 for no visible reason -
+	 * names nothing that would lead anybody here. The hash is committed for that reason: the
+	 * plaintext is still absent, so this gives away no more than the previous value did.
 	 */
-	private const TEST_KEY_HASH = '9e4ebf2a5352c240d1088aca49926e6d65bf895be3536a919ee703965644fc55';
+	private const TEST_KEY_HASH = 'e93b962a3a76ed61d12dc1771fb2c7cca58325a98821abf28b7cb186687c203e';
 
 	/**
 	 * @param bool|null $devMode Explicit override, or null to read `RESERVANT_LICENSE_DEV`. The
