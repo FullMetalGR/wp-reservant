@@ -18,4 +18,6 @@ export {
 	TextareaControl,
 } from './controls';
 export { ComboboxControl } from './Combobox';
+export { DateField } from './DateField';
+export { TimeField } from './TimeField';
 export { Modal, Notice, Spinner } from './feedback';

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import type { ReactNode } from 'react';
+import { useAnchoredPopover } from './popover';
 
 /**
  * A text box that filters a list and returns the value of what was chosen.
@@ -13,6 +14,13 @@ import type { ReactNode } from 'react';
  * Typing filters the list and nothing more. A combobox that guesses from a partial match will
  * eventually link the wrong WordPress account to a staff member, and nothing downstream would
  * notice.
+ *
+ * The suggestion list is pinned to the input with viewport coordinates (`useAnchoredPopover`,
+ * the same plumbing the date and time pickers use) rather than absolutely positioned under it.
+ * The Staff edit form this field lives on is moving into a drawer, and a drawer's body scrolls
+ * (`.rv-overlay__body { overflow: auto }`): an absolutely-positioned list inside a scrolling
+ * body is clipped at its edge - a couple of suggestions and a cut, the rest reachable only by
+ * scrolling the form away from the field being filled in.
  */
 
 interface Option {
@@ -47,6 +55,8 @@ export function ComboboxControl( {
 	const [ open, setOpen ] = useState( false );
 	const [ active, setActive ] = useState( 0 );
 	const root = useRef< HTMLDivElement >( null );
+	const input = useRef< HTMLInputElement >( null );
+	const listbox = useRef< HTMLUListElement >( null );
 
 	const selected = useMemo(
 		() => options.find( ( option ) => option.value === value ) ?? null,
@@ -63,6 +73,10 @@ export function ComboboxControl( {
 		}
 		return options.filter( ( option ) => option.label.toLowerCase().includes( needle ) );
 	}, [ options, query ] );
+
+	// Positioning only: the query, the matches and the keyboard all behave exactly as they did
+	// when the list was absolutely positioned.
+	useAnchoredPopover( open, input, listbox );
 
 	// A click anywhere else is an abandoned search, not a choice: close and show what is still
 	// selected. Without this the box would sit open showing a stale query.
@@ -123,6 +137,7 @@ export function ComboboxControl( {
 
 			<div className="rv-combo">
 				<input
+					ref={ input }
 					type="text"
 					className="rv-control"
 					role="combobox"
@@ -142,7 +157,7 @@ export function ComboboxControl( {
 				/>
 
 				{ open && (
-					<ul className="rv-combo__list" role="listbox">
+					<ul className="rv-combo__list" role="listbox" ref={ listbox }>
 						{ 0 === matches.length && (
 							<li className="rv-combo__empty">{ __( 'Nothing matches', 'reservant' ) }</li>
 						) }

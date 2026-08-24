@@ -469,18 +469,15 @@
 		cursor: pointer;
 	}
 
-	// The one control with no native equivalent: a text box that filters a list and returns the value
-	// of whatever was picked. See `ui/Combobox.tsx`.
-	.rv-combo {
-		position: relative;
-	}
-
+	// The one control with no native equivalent: a text box that filters a list and returns the
+	// value of whatever was picked. See `ui/Combobox.tsx`. The list is `fixed` for the reason the
+	// picker popover is (see `.rv-pop` at the end of this file): the Staff drawer's body scrolls,
+	// and an absolutely-positioned list inside it is clipped at the body's edge. Its coordinates
+	// come from `useAnchoredPopover`, so there is no `top`/`left` here - and nothing left for a
+	// `position: relative` wrapper to anchor.
 	.rv-combo__list {
-		position: absolute;
-		top: calc(100% + #{s.space(2)});
-		right: 0;
-		left: 0;
-		z-index: s.z(sticky);
+		position: fixed;
+		z-index: s.z(popover);
 		max-height: 240px;
 		overflow-y: auto;
 		border: 1px solid var(--rv-line-strong);
@@ -910,10 +907,19 @@
 		justify-content: flex-end;
 	}
 
+	// The centre variant DECLARES its place above the drawer variant rather than
+	// renting it from DOM order: the Services delete confirm opens from inside
+	// the Services drawer, and with both variants on z(drawer) it only painted
+	// on top by being the later sibling. Each overlay is its own stacking
+	// context, so a popover open inside the drawer (z(popover), but trapped in
+	// the drawer's own context) also stays under this - the confirm covers the
+	// drawer whole, pickers included. Toasts still clear everything: they mount
+	// at the app root, where z(toast) outranks both overlay layers.
 	.rv-overlay--centre {
 		align-items: center;
 		justify-content: center;
 		padding: s.space(7);
+		z-index: s.z(modal);
 	}
 
 	.rv-drawer {
@@ -1111,4 +1117,236 @@
 		}
 	}
 
+}
+
+// =============================================================================
+// Pickers: the popover the date and time fields open (ui/DateField.tsx,
+// ui/TimeField.tsx).
+//
+// A second `.reservant-admin` wrapper rather than more rules inside the one
+// above: this section is purely additive, and a repeated wrapper compiles to
+// the exact same 0-2-0 rank, so nothing already written changes hands.
+// =============================================================================
+.reservant-admin {
+
+	// The frame both pickers open. `position: fixed`, not absolute, and that is
+	// the load-bearing choice: the drawer and modal bodies scroll
+	// (`.rv-overlay__body { overflow: auto }`), and an absolutely-positioned
+	// popover inside a scrolling body is clipped at its edge - the calendar
+	// would open into a place the operator has to scroll the form to find.
+	// Fixed positioning resolves against the viewport, and neither `.rv-drawer`
+	// nor `.rv-modal` declares a transform or filter, so no ancestor becomes a
+	// containing block and swallows it. The element stays in the field's own
+	// DOM, so the theme attribute and this wrapper still apply; its coordinates
+	// are written by `useAnchoredPopover` (ui/popover.tsx) at open time -
+	// measurements of where the trigger sits, not styling.
+	.rv-pop {
+		position: fixed;
+		// Above whichever overlay it opened inside, below the toasts: a failed
+		// save reports itself as a toast, and that message must stay visible
+		// over an open picker. The ordering argument lives on the $z map.
+		z-index: s.z(popover);
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(md);
+		background: var(--rv-surface-raised);
+		box-shadow: var(--rv-shadow-pop);
+	}
+
+	// The trigger is a button wearing the `.rv-control` skin, so it lines up
+	// with the inputs beside it; this modifier settles what a button brings
+	// that an input never had - centred text and no layout for a caret.
+	.rv-control--picker {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: s.space(4);
+		text-align: left;
+		cursor: pointer;
+
+		svg {
+			flex: none;
+			opacity: .6;
+		}
+	}
+
+	.rv-picker__value {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	// An empty field says so in the help colour, the way a placeholder does.
+	.rv-picker__value--empty {
+		color: var(--rv-text-faint);
+	}
+
+	// -----------------------------------------------------------------------------
+	// The month grid, mapped onto react-day-picker's elements through its
+	// `classNames` prop (see CAL_CLASSNAMES in DateField.tsx). The library's own
+	// stylesheet is never imported: restyling shipped CSS from the outside is
+	// the specificity fight controls.tsx exists to end.
+	// -----------------------------------------------------------------------------
+	.rv-cal {
+		padding: s.space(5);
+		font-size: s.text(base);
+	}
+
+	// The nav buttons sit over the caption row, top right - the caption fills
+	// the row and leaves them the corner.
+	.rv-cal__months {
+		position: relative;
+	}
+
+	.rv-cal__nav {
+		position: absolute;
+		top: 0;
+		right: 0;
+		display: flex;
+		gap: s.space(1);
+	}
+
+	.rv-cal__navbtn {
+		display: grid;
+		place-items: center;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 0;
+		border-radius: s.radius(sm);
+		background: none;
+		color: var(--rv-text-dim);
+		cursor: pointer;
+
+		&:hover:not(:disabled) {
+			background: var(--rv-accent-soft);
+			color: var(--rv-accent);
+		}
+
+		&:disabled {
+			color: var(--rv-text-faint);
+			cursor: default;
+		}
+	}
+
+	.rv-cal__chevron {
+		width: 12px;
+		height: 12px;
+		fill: currentColor;
+	}
+
+	.rv-cal__caption {
+		display: flex;
+		align-items: center;
+		height: 26px;
+		margin-bottom: s.space(4);
+		padding: 0 s.space(2);
+	}
+
+	.rv-cal__caption-label {
+		font-size: s.text(base);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-cal__grid {
+		border-collapse: collapse;
+	}
+
+	.rv-cal__weekday {
+		width: 30px;
+		padding: s.space(2) 0;
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+		font-weight: s.weight(medium);
+		text-align: center;
+	}
+
+	.rv-cal__day {
+		padding: 0;
+		text-align: center;
+	}
+
+	// Days are figures, so they are set in the mono face like every other
+	// figure in this admin.
+	.rv-cal__daybtn {
+		display: grid;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		padding: 0;
+		border: 0;
+		border-radius: s.radius(sm);
+		background: none;
+		color: var(--rv-text);
+		font-family: #{s.$font-mono};
+		font-size: s.text(sm);
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+
+		&:hover {
+			background: var(--rv-accent-soft);
+		}
+
+		&:focus-visible {
+			outline: none;
+			box-shadow: 0 0 0 2px var(--rv-accent-soft), inset 0 0 0 1px var(--rv-accent);
+		}
+	}
+
+	.rv-cal__day--today .rv-cal__daybtn {
+		color: var(--rv-accent);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-cal__day--selected .rv-cal__daybtn {
+		background: var(--rv-accent);
+		color: var(--rv-text-on-accent);
+	}
+
+	.rv-cal__day--outside .rv-cal__daybtn {
+		color: var(--rv-text-faint);
+	}
+
+	.rv-cal__day--disabled .rv-cal__daybtn {
+		background: none;
+		color: var(--rv-text-faint);
+		cursor: default;
+	}
+
+	// -----------------------------------------------------------------------------
+	// The time list. Same dropdown-entry shape as `.rv-combo__option`, in its
+	// own class because the two controls highlight differently: the combobox
+	// marks nothing as chosen (choosing closes it), while this list keeps the
+	// stored time marked while the highlight travels.
+	// -----------------------------------------------------------------------------
+	.rv-pop__list {
+		max-height: 240px;
+		margin: 0;
+		padding: s.space(2) 0;
+		overflow-y: auto;
+		list-style: none;
+	}
+
+	.rv-pop__option {
+		display: block;
+		padding: s.space(3) s.space(5);
+		color: var(--rv-text);
+		font-family: #{s.$font-mono};
+		font-size: s.text(base);
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+
+		// The highlight follows keyboard and pointer through one attribute,
+		// exactly as the combobox does.
+		&[data-active='true'] {
+			background: var(--rv-accent-soft);
+			color: var(--rv-accent);
+		}
+
+		// The stored value - which may sit off the granularity grid, see
+		// TimeField.tsx - stays visibly the chosen one while the highlight
+		// travels elsewhere.
+		&[aria-selected='true'] {
+			font-weight: s.weight(semi);
+		}
+	}
 }

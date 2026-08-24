@@ -207,6 +207,11 @@ $z: (
 	sticky:    5,
 	drawer:    100,
 	modal:     110,
+	// A popover (date/time picker, combobox list) opens INSIDE a drawer or
+	// modal, so it must clear both - and stay under the toasts, because a toast
+	// is how this admin reports a failed save, and the one message that matters
+	// must never hide behind an open picker.
+	popover:   115,
 	toast:     120,
 );
 
