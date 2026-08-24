@@ -96,9 +96,11 @@ describe( 'SeatMapsScreen - against the real GET /admin/seat-maps payload', () =
 		const row = mainHall.closest( 'tr' );
 		expect( row ).not.toBeNull();
 
-		// 4 seats + 2 aisle cells: the count is over every grid cell the map carries, which is what
-		// `seats.length` means (aisles and blocked cells are stored too - `insertSeats()`' docblock).
-		expect( within( row as HTMLElement ).getByText( '6' ) ).toBeInTheDocument();
+		// 4 seats and 2 aisle cells, and the column says "Seats": 4. The count deliberately excludes
+		// the aisle rows `insertSeats()` also stores, because the server derives an occurrence's
+		// capacity from seats alone - counting all six cells here put a number in front of the owner
+		// that the booking side would never honour.
+		expect( within( row as HTMLElement ).getByText( '4' ) ).toBeInTheDocument();
 		expect( within( row as HTMLElement ).getByText( 'Editable' ) ).toBeInTheDocument();
 
 		expect( screen.getByRole( 'button', { name: 'Balcony' } ) ).toBeInTheDocument();

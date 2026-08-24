@@ -32,6 +32,15 @@ function groupIntoRows( seats: Seat[] ): SeatRow[] {
 		.map( ( [ sortRow, rowSeats ] ) => ( { sortRow, seats: [ ...rowSeats ].sort( ( a, b ) => a.sort_col - b.sort_col ) } ) );
 }
 
+/**
+ * How many places this map actually sells. `seats` carries every CELL, aisles included (see
+ * `SeatMapSpec::seats()`), so a plain `length` over-reports a map with aisles by one per aisle and
+ * disagrees with the capacity the server derives for an occurrence, which is seats only.
+ */
+function seatCount( seats: Seat[] ): number {
+	return seats.filter( ( seat ) => 'seat' === seat.kind ).length;
+}
+
 function cellLabel( seat: Seat ): string {
 	return 'seat' === seat.kind ? seat.seat_label : '';
 }
@@ -105,7 +114,7 @@ function SeatMapList( { seatMaps, selectedId, lockedIds, onSelect, onNew }: Seat
 									<td>
 										<RowSelectButton label={ map.name } isSelected={ map.id === selectedId } onSelect={ () => onSelect( map.id ) } />
 									</td>
-									<td className="rv-table__num">{ map.seats.length }</td>
+									<td className="rv-table__num">{ seatCount( map.seats ) }</td>
 									<td>
 										<span className={ lockedIds.has( map.id ) ? 'rv-chip rv-chip--past' : 'rv-chip' }>
 											{ lockedIds.has( map.id ) ? __( 'Locked (in use)', 'reservant' ) : __( 'Editable', 'reservant' ) }

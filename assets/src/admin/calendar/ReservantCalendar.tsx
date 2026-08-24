@@ -109,7 +109,10 @@ const eventPropGetter: EventPropGetter< CalEvent > = ( event ) => {
 				backgroundColor: 'transparent',
 				backgroundImage: `repeating-linear-gradient(45deg, ${ color }55, ${ color }55 6px, transparent 6px, transparent 12px)`,
 				border: `1px dashed ${ color }`,
-				color: '#1e1e1e',
+				// The gap is the one event kind with no opaque fill of its own: the hatching is drawn
+				// over whatever the grid is painted in, so its label has to follow the theme rather
+				// than name a colour. A fixed near-black here reads at 1.05:1 on the dark surface.
+				color: 'var(--rv-text)',
 			},
 		};
 	}
