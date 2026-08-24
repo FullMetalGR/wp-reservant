@@ -1,4 +1,4 @@
-import { useMemo, useState } from '@wordpress/element';
+import { useId, useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { Notice } from '../components/ui';
 import { addDays } from 'date-fns';
@@ -19,12 +19,13 @@ import { siteNow } from '../../shared';
  * that becomes a read-only detail view.
  */
 export function MyCalendarScreen() {
-	const { timezone } = bootConfig();
+	const { timezone, startOfWeek } = bootConfig();
 	const [ view, setView ] = useState< CalView >( 'week' );
 	const [ date, setDate ] = useState< Date >( () => siteNow( timezone ) );
 	const [ selected, setSelected ] = useState< CalEvent | null >( null );
+	const titleId = useId();
 
-	const range = useMemo( () => rangeFor( date, view ), [ date, view ] );
+	const range = useMemo( () => rangeFor( date, view, startOfWeek ), [ date, view, startOfWeek ] );
 	const calendarQuery = useCalendar( range );
 
 	const events = useMemo(
@@ -34,11 +35,16 @@ export function MyCalendarScreen() {
 
 	const step = 'day' === view ? 1 : 7;
 
+	// A labelled `<section>` for the same reason as `CalendarScreen`: the date title is the
+	// accessible name of the region, not decoration. No `filter` slot here - the toolbar's right
+	// group holds just the view toggle, and the layout is built to stand that way.
 	return (
-		<div className="rv-calendar-screen">
+		<section className="rv-calendar-screen" aria-labelledby={ titleId }>
 			<div className="rv-calendar-toolbar">
 				<CalendarNav
 					view={ view }
+					date={ date }
+					titleId={ titleId }
 					onChangeView={ setView }
 					onNavigate={ ( direction ) => setDate( ( current ) => addDays( current, direction * step ) ) }
 					onToday={ () => setDate( siteNow( timezone ) ) }
@@ -65,6 +71,6 @@ export function MyCalendarScreen() {
 					{ `${ __( 'Selected', 'reservant' ) }: ${ selected.title }` }
 				</Notice>
 			) }
-		</div>
+		</section>
 	);
 }

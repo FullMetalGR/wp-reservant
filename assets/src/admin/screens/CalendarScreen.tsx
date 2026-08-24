@@ -1,4 +1,4 @@
-import { useMemo, useState } from '@wordpress/element';
+import { useId, useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { Notice, SelectControl } from '../components/ui';
 import { addDays, format } from 'date-fns';
@@ -80,13 +80,14 @@ function SelectionDrawer( {
  * `ReservantCalendar`), so `staffFilter` is the prefill source of truth, not the slot payload.
  */
 export function CalendarScreen() {
-	const { timezone } = bootConfig();
+	const { timezone, startOfWeek } = bootConfig();
 	const [ view, setView ] = useState< CalView >( 'week' );
 	const [ date, setDate ] = useState< Date >( () => siteNow( timezone ) );
 	const [ staffFilter, setStaffFilter ] = useState< number | 'all' >( 'all' );
 	const [ selection, setSelection ] = useState< Selection | null >( null );
+	const titleId = useId();
 
-	const range = useMemo( () => rangeFor( date, view ), [ date, view ] );
+	const range = useMemo( () => rangeFor( date, view, startOfWeek ), [ date, view, startOfWeek ] );
 	const resourceId = 'all' === staffFilter ? undefined : staffFilter;
 	const calendarQuery = useCalendar( range, resourceId );
 	const resourcesQuery = useResources();
@@ -105,22 +106,29 @@ export function CalendarScreen() {
 		}
 	}
 
+	// A labelled `<section>`, so the toolbar's date title is the accessible NAME of the whole
+	// calendar region: "23 - 29 August 2026, region" is what is being displayed, not a heading
+	// floating near a grid.
 	return (
-		<div className="rv-calendar-screen">
+		<section className="rv-calendar-screen" aria-labelledby={ titleId }>
 			<div className="rv-calendar-toolbar">
-				<SelectControl
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					label={ __( 'Staff', 'reservant' ) }
-					value={ 'all' === staffFilter ? 'all' : String( staffFilter ) }
-					options={ staffOptions( resourcesQuery.data ?? [] ) }
-					onChange={ ( value ) => setStaffFilter( 'all' === value ? 'all' : Number( value ) ) }
-				/>
 				<CalendarNav
 					view={ view }
+					date={ date }
+					titleId={ titleId }
 					onChangeView={ setView }
 					onNavigate={ ( direction ) => setDate( ( current ) => addDays( current, direction * step ) ) }
 					onToday={ () => setDate( siteNow( timezone ) ) }
+					filter={
+						<SelectControl
+							__next40pxDefaultSize
+							__nextHasNoMarginBottom
+							label={ __( 'Staff', 'reservant' ) }
+							value={ 'all' === staffFilter ? 'all' : String( staffFilter ) }
+							options={ staffOptions( resourcesQuery.data ?? [] ) }
+							onChange={ ( value ) => setStaffFilter( 'all' === value ? 'all' : Number( value ) ) }
+						/>
+					}
 				/>
 			</div>
 
@@ -140,6 +148,6 @@ export function CalendarScreen() {
 			/>
 
 			<SelectionDrawer selection={ selection } staffFilter={ staffFilter } onClose={ () => setSelection( null ) } />
-		</div>
+		</section>
 	);
 }

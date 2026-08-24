@@ -14,8 +14,9 @@
 //
 // What is deliberately NOT overridden: the per-event colours. `calendar/colors.ts` assigns each
 // staff member a hue from a validated eight-colour set whose adjacent pairs clear colour-vision
-// deficiency distance gates, and it sets them inline. That palette answers "whose booking is this",
-// which is a different question from the one status answers, and shape is still what carries state.
+// deficiency distance gates, and `ReservantCalendar.tsx` sets them inline - a tinted fill plus a
+// full-saturation left border per event. That palette answers "whose booking is this", which is a
+// different question from the one status answers, and shape is still what carries state.
 // =============================================================================
 
 @use 'settings' as s;
@@ -33,11 +34,16 @@
 	min-height: 0;
 }
 
+// One toolbar, two groups pushed to opposite ends: WHERE you are on the left (date nav and the
+// title it changes), HOW you see it on the right (view toggle, and the staff filter where the
+// screen has one). `space-between` still reads right when the right group is only the toggle -
+// `MyCalendarScreen` has no filter to slot in.
 .rv-calendar-toolbar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: flex-end;
-	gap: s.space(5);
+	justify-content: space-between;
+	gap: s.space(5) s.space(7);
 	padding: s.space(5) s.space(7);
 	border-bottom: 1px solid var(--rv-line);
 
@@ -45,6 +51,26 @@
 	.rv-field {
 		width: 220px;
 	}
+}
+
+.rv-cal-toolbar__group {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: s.space(5);
+	min-width: 0;
+}
+
+// The date title: the one line on the whole screen that names what is being displayed - in day
+// view nothing else anywhere does. Line-height matches the buttons beside it so the row reads as
+// one unit at the toolbar's flex-end alignment.
+.rv-cal-title {
+	margin: 0;
+	color: var(--rv-text);
+	font-size: s.text(lg);
+	font-weight: s.weight(semi);
+	line-height: s.$control-height;
+	letter-spacing: -.01em;
 }
 
 .reservant-admin {
@@ -138,14 +164,14 @@
 	// -------------------------------------------------------------------------
 	// Bookings
 	//
-	// Colour comes from `colors.ts`, inline, and says whose booking it is. Everything here is the
-	// shape around it.
+	// Colour comes from `ReservantCalendar.tsx`, inline, and says whose booking it is: a tinted
+	// fill with a 4px full-saturation left border. Everything here is the shape around it - no
+	// inset edge strip anymore, because the real border took over that job.
 	// -------------------------------------------------------------------------
 	.rbc-event {
 		padding: s.space(2) s.space(3);
 		border: none;
 		border-radius: s.radius(sm);
-		box-shadow: inset 3px 0 0 rgba(0, 0, 0, .28);
 		font-size: s.text(sm);
 		line-height: s.leading(tight);
 	}
@@ -155,11 +181,12 @@
 		outline-offset: 1px;
 	}
 
+	// The library's own time-range label is suppressed, not restyled. It clips mid-glyph in a
+	// narrow week column, and it spends the block's FIRST line on the time so the title - the part
+	// that says who and what - is what gets truncated. `EventContent` renders the range itself,
+	// under the title, where overflow drops the time and keeps the title instead.
 	.rbc-event-label {
-		font-family: #{s.$font-mono};
-		font-size: s.text(xs);
-		font-variant-numeric: tabular-nums;
-		opacity: .85;
+		display: none;
 	}
 
 	.rbc-event-content {
@@ -178,19 +205,40 @@
 	}
 
 	// -------------------------------------------------------------------------
-	// The event body
+	// The event body: title line first, time line under it.
 	// -------------------------------------------------------------------------
 	.rv-cal-event__content {
+		display: flex;
+		flex-direction: column;
+		gap: s.space(1);
+		min-width: 0;
+	}
+
+	.rv-cal-event__line {
 		display: flex;
 		align-items: baseline;
 		gap: s.space(2);
 		min-width: 0;
 	}
 
+	// The title is the sans face on purpose - it is a name, not a figure - and it ellipsises
+	// rather than wrapping: a two-line title in a 30-minute block would push its own time line
+	// out of the box.
 	.rv-cal-event__title {
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
+		font-weight: s.weight(semi);
+	}
+
+	// The time is a figure like every other time in the admin, so it keeps the mono face. The
+	// .85 opacity is measured, not guessed: `contrast.test.ts` checks the faded ink against every
+	// tinted fill in both themes and the worst pairing still clears AA with room to spare.
+	.rv-cal-event__time {
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+		font-variant-numeric: tabular-nums;
+		opacity: .85;
 	}
 
 	// The one badge in the calendar, and it marks the one state blocked on the operator.
