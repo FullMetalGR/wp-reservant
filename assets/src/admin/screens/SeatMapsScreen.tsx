@@ -1,6 +1,6 @@
 import { useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Button, Notice, Spinner, TextControl, TextareaControl } from '../components/ui';
+import { Button, Modal, Notice, Spinner, TextControl, TextareaControl } from '../components/ui';
 import { isReferencedConflict } from '../api/client';
 import { useSaveSeatMap, useSeatMaps } from '../api/queries';
 import type { Seat, SeatMap } from '../api/types';
@@ -138,15 +138,29 @@ function SeatMapList( { seatMaps, selectedId, lockedIds, onSelect, onNew }: Seat
  * renumber a seat a live claim still names (`SeatMapsAdminController`'s own class docblock). The
  * lock is per-map and client-side only (there is no "is this map locked" GET field); it persists
  * for the rest of this session once observed, so a caller cannot retry the same doomed edit twice.
+ *
+ * The editor lives in a right-hand drawer (the `BookingDrawer` pattern) rather than below the
+ * list, with Save pinned in the footer. Unlike the services drawer it STAYS OPEN after a save:
+ * the preview is server-parsed, so saving is the only way to see what a spec means, and writing
+ * one is a type-save-look loop - a drawer that closed on every save would have to be reopened for
+ * every iteration of the one workflow this screen exists for.
  */
 export function SeatMapsScreen() {
 	const { addToast } = useToasts();
 	const seatMapsQuery = useSeatMaps();
 	const saveSeatMap = useSaveSeatMap();
 
+	// `selectedId` outlives the drawer: it doubles as the list's highlight, so the map just edited
+	// stays marked after the drawer closes. `editorOpen` is its own flag for the same reason as in
+	// `ServicesScreen` - highlight and editor stopped being one fact when the editor gained a
+	// lifecycle of its own.
+	const [ editorOpen, setEditorOpen ] = useState( false );
 	const [ selectedId, setSelectedId ] = useState< number | null >( null );
 	const [ name, setName ] = useState( '' );
 	const [ spec, setSpec ] = useState( '' );
+	// What the drawer opened with (or last saved) - the reference the discard prompt compares
+	// against before letting an Escape or backdrop click throw typed input away.
+	const [ baseline, setBaseline ] = useState( { name: '', spec: '' } );
 	const [ parseError, setParseError ] = useState< string | null >( null );
 	const [ lockedIds, setLockedIds ] = useState< ReadonlySet< number > >( new Set() );
 	// The map a save just answered with, kept only until another row is selected. `GET
@@ -170,16 +184,35 @@ export function SeatMapsScreen() {
 		setSelectedId( id );
 		setName( map.name );
 		setSpec( map.spec );
+		setBaseline( { name: map.name, spec: map.spec } );
 		setParseError( null );
 		setSavedMap( null );
+		setEditorOpen( true );
 	}
 
 	function startNew(): void {
 		setSelectedId( null );
 		setName( '' );
 		setSpec( '' );
+		setBaseline( { name: '', spec: '' } );
 		setParseError( null );
 		setSavedMap( null );
+		setEditorOpen( true );
+	}
+
+	/**
+	 * Every way out of the drawer funnels through here. A drawer dismisses on Escape and backdrop
+	 * clicks - accidents the old always-on-screen editor could not have - so unsaved input is
+	 * guarded by a prompt rather than discarded silently. A LOCKED map is exempt: its inputs are
+	 * disabled and a 409-locked edit can never be saved, so there is nothing a prompt could help
+	 * the admin keep - asking would only make the lock feel like a fault of theirs.
+	 */
+	function requestCloseEditor(): void {
+		const dirty = ! isLocked && ( name !== baseline.name || spec !== baseline.spec );
+		if ( dirty && ! window.confirm( __( 'Discard unsaved changes to this seat map?', 'reservant' ) ) ) {
+			return;
+		}
+		setEditorOpen( false );
 	}
 
 	function handleSave(): void {
@@ -191,6 +224,13 @@ export function SeatMapsScreen() {
 					addToast( __( 'Seat map saved.', 'reservant' ) );
 					setSelectedId( saved.id );
 					setSavedMap( saved );
+					// The drawer stays open (see the class docblock) with the form re-seeded from
+					// the server's answer, so what is on screen is exactly what is stored - and the
+					// baseline moves with it, so closing after a landed save never prompts about
+					// changes that are not, in fact, unsaved.
+					setName( saved.name );
+					setSpec( saved.spec );
+					setBaseline( { name: saved.name, spec: saved.spec } );
 				},
 				onError: ( error ) => {
 					// A 400 here is a `SpecParseError` - `Rest\Errors::badRequest()` puts the parser's
@@ -224,46 +264,57 @@ export function SeatMapsScreen() {
 
 			<SeatMapList seatMaps={ seatMaps } selectedId={ selectedId } lockedIds={ lockedIds } onSelect={ selectMap } onNew={ startNew } />
 
-			<div className="rv-panel rv-panel__body rv-stack">
-				<h2>{ null === selectedId ? __( 'New seat map', 'reservant' ) : __( 'Edit seat map', 'reservant' ) }</h2>
+			{ editorOpen && (
+				<Modal
+					title={ null === selectedId ? __( 'New seat map', 'reservant' ) : __( 'Edit seat map', 'reservant' ) }
+					onRequestClose={ requestCloseEditor }
+					variant="drawer"
+					// Save alone is pinned. No paired "Cancel": this drawer outlives its saves, so
+					// after the first one lands that word would promise an undo it cannot deliver -
+					// the header's X and Escape are the honest ways out.
+					footer={
+						<Button variant="primary" disabled={ ! canSave } isBusy={ saveSeatMap.isPending } onClick={ handleSave }>
+							{ __( 'Save seat map', 'reservant' ) }
+						</Button>
+					}
+				>
+					{ isLocked && (
+						<Notice status="warning" isDismissible={ false }>
+							{ __( 'This seat map is locked: a seat on it is already claimed by an active booking, so it can no longer be edited.', 'reservant' ) }
+						</Notice>
+					) }
 
-				{ isLocked && (
-					<Notice status="warning" isDismissible={ false }>
-						{ __( 'This seat map is locked: a seat on it is already claimed by an active booking, so it can no longer be edited.', 'reservant' ) }
-					</Notice>
-				) }
+					<TextControl
+						__next40pxDefaultSize
+						__nextHasNoMarginBottom
+						label={ __( 'Name', 'reservant' ) }
+						value={ name }
+						disabled={ isLocked }
+						onChange={ setName }
+					/>
+					<TextareaControl
+						__nextHasNoMarginBottom
+						label={ __( 'Spec', 'reservant' ) }
+						help={ __( 'e.g. "rows A-J, 12 per row, aisle after 6"', 'reservant' ) }
+						placeholder={ EXAMPLE_SPEC }
+						value={ spec }
+						disabled={ isLocked }
+						onChange={ setSpec }
+					/>
 
-				<TextControl
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					label={ __( 'Name', 'reservant' ) }
-					value={ name }
-					disabled={ isLocked }
-					onChange={ setName }
-				/>
-				<TextareaControl
-					__nextHasNoMarginBottom
-					label={ __( 'Spec', 'reservant' ) }
-					help={ __( 'e.g. "rows A-J, 12 per row, aisle after 6"', 'reservant' ) }
-					placeholder={ EXAMPLE_SPEC }
-					value={ spec }
-					disabled={ isLocked }
-					onChange={ setSpec }
-				/>
+					{ null !== parseError && (
+						<Notice status="error" isDismissible={ false }>
+							{ parseError }
+						</Notice>
+					) }
 
-				{ null !== parseError && (
-					<Notice status="error" isDismissible={ false }>
-						{ parseError }
-					</Notice>
-				) }
-
-				<Button variant="primary" disabled={ ! canSave } isBusy={ saveSeatMap.isPending } onClick={ handleSave }>
-					{ __( 'Save seat map', 'reservant' ) }
-				</Button>
-
-				<h3>{ __( 'Preview', 'reservant' ) }</h3>
-				<SeatMapPreview seats={ selected?.seats ?? [] } />
-			</div>
+					<h3>{ __( 'Preview', 'reservant' ) }</h3>
+					{ /* Usable at drawer width because the preview scrolls horizontally inside its
+					     own container (`.reservant-seatmap-preview { overflow-x: auto }`) - a wide
+					     row pans rather than squashing its cells below their min-width. */ }
+					<SeatMapPreview seats={ selected?.seats ?? [] } />
+				</Modal>
+			) }
 		</div>
 	);
 }

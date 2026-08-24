@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { apiFetch } from '../../api/client';
 import { ToastProvider } from '../../components/Toasts';
+import { ApiError } from '../../../shared';
 import { SeatMapsScreen } from '../SeatMapsScreen';
 
 jest.mock( '../../api/client', () => ( {
@@ -125,11 +126,20 @@ describe( 'SeatMapsScreen - against the real GET /admin/seat-maps payload', () =
 		expect( screen.getByLabelText( 'Spec' ) ).toHaveValue( 'rows A-B, 2 per row, aisle after 1' );
 	} );
 
-	it( 'previews a smaller map after switching selection', async () => {
+	it( 'previews a smaller map after closing the drawer and opening another row', async () => {
 		renderWithClient( <SeatMapsScreen /> );
 
 		fireEvent.click( await screen.findByRole( 'button', { name: 'Main Hall' } ) );
 		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 2 ) );
+
+		// The old form of this test clicked the Balcony row with Main Hall still open - correct
+		// while the editor sat below the list, but the editor now lives in a drawer whose backdrop
+		// covers the list, so in a real browser that click lands on the backdrop and closes the
+		// drawer instead. jsdom does no hit-testing and would have let the stale flow keep passing,
+		// silently testing an interaction no user can perform. Nothing was typed, so Escape closes
+		// without a discard prompt.
+		fireEvent.keyDown( document, { key: 'Escape' } );
+		await waitFor( () => expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument() );
 
 		fireEvent.click( screen.getByRole( 'button', { name: 'Balcony' } ) );
 		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 1 ) );
@@ -172,6 +182,11 @@ describe( 'SeatMapsScreen - against the real GET /admin/seat-maps payload', () =
 		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 1 ) );
 		expect( screen.getAllByTestId( 'seatmap-cell' ) ).toHaveLength( 2 );
 		expect( listResolutions ).toBeGreaterThan( 0 );
+
+		// The drawer deliberately STAYS OPEN after a save - the opposite of the services drawer.
+		// The preview is server-parsed, so a save round-trip is the only way to see what a spec
+		// means; closing here would end the type-save-look loop this screen exists for.
+		expect( screen.getByRole( 'dialog', { name: 'Edit seat map' } ) ).toBeInTheDocument();
 	} );
 } );
 
@@ -206,5 +221,119 @@ describe( 'SeatMapsScreen - keyboard-operable row selection', () => {
 
 		await waitFor( () => expect( screen.getByLabelText( 'Spec' ) ).toHaveValue( 'rows A-A, 2 per row' ) );
 		expect( screen.getByRole( 'button', { name: 'Balcony' } ) ).toHaveAttribute( 'aria-current', 'true' );
+	} );
+} );
+
+/**
+ * The admin-redesign move: the name/spec editor and the preview live in the right-hand drawer
+ * `Modal` (the `BookingDrawer` pattern), Save pinned in its footer. These pin the behaviours the
+ * overlay introduces: open-on-empty for "New seat map", the parse error and the session lock both
+ * surfacing inside the drawer, and the discard prompt guarding accidental dismissal - with the
+ * locked-map exemption, because a locked edit can never be saved and so has nothing worth keeping.
+ */
+describe( 'SeatMapsScreen - the editor drawer', () => {
+	beforeEach( () => {
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockResolvedValue( seatMapsWireResponse() );
+	} );
+
+	it( '"New seat map" opens the drawer on an empty form with nothing to preview yet', async () => {
+		renderWithClient( <SeatMapsScreen /> );
+
+		await screen.findByRole( 'button', { name: 'Main Hall' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'New seat map' } ) );
+
+		const drawer = screen.getByRole( 'dialog', { name: 'New seat map' } );
+		expect( within( drawer ).getByLabelText( 'Name' ) ).toHaveValue( '' );
+		expect( within( drawer ).getByLabelText( 'Spec' ) ).toHaveValue( '' );
+		expect( within( drawer ).getByRole( 'button', { name: 'Save seat map' } ) ).toBeDisabled();
+		// Server-driven preview: an unsaved spec has no grid to show.
+		expect( within( drawer ).queryAllByTestId( 'seatmap-row' ) ).toHaveLength( 0 );
+	} );
+
+	it( 'a 400 surfaces the parser sentence inside the drawer, which stays open for the fix', async () => {
+		mockedApiFetch.mockImplementation( ( _path, init ) => {
+			if ( 'PUT' === init?.method || 'POST' === init?.method ) {
+				return Promise.reject(
+					ApiError.fromResponse(
+						{ code: 'rest_invalid_param', message: 'invalid_request', data: { status: 400, detail: 'Unrecognized clause: "12 rows per".' } },
+						400
+					)
+				);
+			}
+			return Promise.resolve( seatMapsWireResponse() );
+		} );
+
+		renderWithClient( <SeatMapsScreen /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Main Hall' } ) );
+		const drawer = screen.getByRole( 'dialog', { name: 'Edit seat map' } );
+		fireEvent.change( within( drawer ).getByLabelText( 'Spec' ), { target: { value: '12 rows per' } } );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Save seat map' } ) );
+
+		// `SpecParseError`'s own sentence, next to the spec field it is about - not a toast that
+		// vanishes while the admin is still reading the spec.
+		expect( await within( drawer ).findByText( 'Unrecognized clause: "12 rows per".' ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'dialog', { name: 'Edit seat map' } ) ).toBeInTheDocument();
+	} );
+
+	it( 'a 409 referenced save locks the map inside the drawer, and a locked drawer closes without a prompt', async () => {
+		const confirmSpy = jest.spyOn( window, 'confirm' );
+		try {
+			mockedApiFetch.mockImplementation( ( _path, init ) => {
+				if ( 'PUT' === init?.method || 'POST' === init?.method ) {
+					return Promise.reject( ApiError.fromResponse( { code: 'conflict', message: 'referenced', data: { status: 409 } }, 409 ) );
+				}
+				return Promise.resolve( seatMapsWireResponse() );
+			} );
+
+			renderWithClient( <SeatMapsScreen /> );
+
+			fireEvent.click( await screen.findByRole( 'button', { name: 'Main Hall' } ) );
+			const drawer = screen.getByRole( 'dialog', { name: 'Edit seat map' } );
+			fireEvent.change( within( drawer ).getByLabelText( 'Spec' ), { target: { value: 'rows A-C, 3 per row' } } );
+			fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Save seat map' } ) );
+
+			// The lock lands inside the open drawer: notice, disabled inputs, disabled save.
+			await within( drawer ).findByText(
+				'This seat map is locked: a seat on it is already claimed by an active booking, so it can no longer be edited.'
+			);
+			expect( within( drawer ).getByLabelText( 'Name' ) ).toBeDisabled();
+			expect( within( drawer ).getByLabelText( 'Spec' ) ).toBeDisabled();
+			expect( within( drawer ).getByRole( 'button', { name: 'Save seat map' } ) ).toBeDisabled();
+
+			// The typed spec is un-savable by definition once the lock is on, so closing must not
+			// ask about keeping it - the prompt would offer a choice that does not exist.
+			fireEvent.keyDown( document, { key: 'Escape' } );
+			expect( confirmSpy ).not.toHaveBeenCalled();
+			await waitFor( () => expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument() );
+
+			// And the list wears the lock, so the next visit knows before opening the row.
+			expect( screen.getByText( 'Locked (in use)' ) ).toBeInTheDocument();
+		} finally {
+			confirmSpy.mockRestore();
+		}
+	} );
+
+	it( 'a dirty drawer asks before discarding and honours a refusal', async () => {
+		const confirmSpy = jest.spyOn( window, 'confirm' ).mockReturnValue( false );
+		try {
+			renderWithClient( <SeatMapsScreen /> );
+
+			fireEvent.click( await screen.findByRole( 'button', { name: 'Main Hall' } ) );
+			fireEvent.change( screen.getByLabelText( 'Spec' ), { target: { value: 'rows A-Z, 4 per row' } } );
+
+			// Escape and backdrop clicks are dismissal accidents the old always-on-screen editor
+			// could not have; typed input must never be discarded silently.
+			fireEvent.keyDown( document, { key: 'Escape' } );
+			expect( confirmSpy ).toHaveBeenCalled();
+			expect( screen.getByRole( 'dialog', { name: 'Edit seat map' } ) ).toBeInTheDocument();
+
+			confirmSpy.mockReturnValue( true );
+			fireEvent.keyDown( document, { key: 'Escape' } );
+			expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+		} finally {
+			confirmSpy.mockRestore();
+		}
 	} );
 } );

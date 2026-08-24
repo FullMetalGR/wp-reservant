@@ -1,6 +1,17 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, ComboboxControl, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
+import {
+	Button,
+	CheckboxControl,
+	ComboboxControl,
+	DateField,
+	Modal,
+	Notice,
+	SelectControl,
+	Spinner,
+	TextControl,
+	TimeField,
+} from '../components/ui';
 import {
 	useAddException,
 	useExceptions,
@@ -15,6 +26,7 @@ import {
 import type { AvailabilityExceptionListItem, Resource, Service } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
 import { useToasts } from '../components/Toasts';
+import { formatClock, formatDay } from '../format';
 import { errorMessage } from '../../shared';
 
 /** ISO-8601: 1 = Monday .. 7 = Sunday (`AvailabilityRule`'s own convention). */
@@ -56,7 +68,16 @@ interface WeeklyRulesEditorProps {
 	onChange: ( key: string, patch: Partial< Pick< RuleRow, 'start_time' | 'end_time' > > ) => void;
 }
 
-/** 7 rows (one per weekday), each listing its own windows with an "Add window" button - Task 16 brief. */
+/**
+ * 7 rows (one per weekday), each listing its own windows with an "Add window" button - Task 16
+ * brief. A day may hold SEVERAL windows (a split day - morning and afternoon around a lunch
+ * closure), which is why windows are keyed rows under their weekday rather than one pair of
+ * fields per day. `TimeField` rather than `type="time"` since the drawer move: the times a rule
+ * stores are `HH:mm` in both directions, exactly the field's contract, and a stored
+ * off-granularity value (`09:37` on a legacy row) is displayed and re-saved verbatim - the REST
+ * side checks only the shape (`ResourcesAdminController::timeOrThrow()`), so nothing here may
+ * silently move a time nobody touched.
+ */
 function WeeklyRulesEditor( { rules, onAdd, onRemove, onChange }: WeeklyRulesEditorProps ) {
 	return (
 		<div className="rv-stack rv-stack--tight">
@@ -67,18 +88,16 @@ function WeeklyRulesEditor( { rules, onAdd, onRemove, onChange }: WeeklyRulesEdi
 						.filter( ( rule ) => rule.weekday === day.value )
 						.map( ( rule ) => (
 							<div className="rv-row" key={ rule.key }>
-								<TextControl
+								<TimeField
 									__next40pxDefaultSize
 									__nextHasNoMarginBottom
-									type="time"
 									label={ __( 'Start', 'reservant' ) }
 									value={ rule.start_time }
 									onChange={ ( value ) => onChange( rule.key, { start_time: value } ) }
 								/>
-								<TextControl
+								<TimeField
 									__next40pxDefaultSize
 									__nextHasNoMarginBottom
-									type="time"
 									label={ __( 'End', 'reservant' ) }
 									value={ rule.end_time }
 									onChange={ ( value ) => onChange( rule.key, { end_time: value } ) }
@@ -134,7 +153,12 @@ function ServicesChecklist( { services, selectedIds, onToggle }: ServicesCheckli
 	);
 }
 
-/** The core `/wp/v2/users?search=` combobox linking a resource to a real WP account (Task 16 brief). */
+/**
+ * The core `/wp/v2/users?search=` combobox linking a resource to a real WP account (Task 16
+ * brief). `ComboboxControl` pins its suggestion list with viewport coordinates precisely because
+ * this field now lives in a drawer whose body scrolls - an absolutely-positioned list would be
+ * clipped at the scroll edge (see `Combobox.tsx`).
+ */
 function WpUserLinkControl( { wpUserId, onChange }: { wpUserId: number | null; onChange: ( id: number | null ) => void } ) {
 	const [ search, setSearch ] = useState( '' );
 	const searchResults = useWpUsers( search );
@@ -169,7 +193,13 @@ interface ExceptionsListProps {
 	isLoading: boolean;
 }
 
-/** Backed by `useExceptions()` (`GET /admin/exceptions`, Task 16b) - a null `start_time` marks an all-day closure, matching `AvailabilityExceptionListItem`'s shape. */
+/**
+ * Backed by `useExceptions()` (`GET /admin/exceptions`, Task 16b) - a null `start_time` marks an
+ * all-day closure, matching `AvailabilityExceptionListItem`'s shape. The rows spell the wire's
+ * `date` and times through `formatDay`/`formatClock`, never `formatWhen`: these are site-local
+ * wall-clock values with no instant in them, and a timezone conversion applied here would shift
+ * a closure onto the wrong day for any site whose timezone is not the reader's machine's.
+ */
 function ExceptionsList( { title, exceptions, onDelete, isBusy, isLoading }: ExceptionsListProps ) {
 	return (
 		<div className="rv-stack rv-stack--tight">
@@ -180,8 +210,8 @@ function ExceptionsList( { title, exceptions, onDelete, isBusy, isLoading }: Exc
 				{ exceptions.map( ( exception ) => (
 					<li key={ exception.id }>
 						{ null === exception.start_time
-							? exception.date
-							: `${ exception.date } (${ exception.start_time }-${ exception.end_time ?? '' })` }
+							? formatDay( exception.date )
+							: `${ formatDay( exception.date ) } (${ formatClock( exception.start_time ) }-${ formatClock( exception.end_time ?? '' ) })` }
 						<Button variant="tertiary" isBusy={ isBusy } onClick={ () => onDelete( exception ) }>
 							{ __( 'Delete', 'reservant' ) }
 						</Button>
@@ -204,6 +234,16 @@ function blankBlackoutForm(): BlackoutFormState {
 	return { date: '', closedAllDay: true, startTime: '09:00', endTime: '17:00', reason: '' };
 }
 
+/**
+ * Whether the blackout add form holds anything a dismissal would throw away. Compared against the
+ * BLANK form, not an open-time baseline: the form resets to blank after every successful add, so
+ * blank is the only state in which nothing typed is pending.
+ */
+function isBlackoutFormDirty( form: BlackoutFormState ): boolean {
+	const blank = blankBlackoutForm();
+	return ( Object.keys( blank ) as ( keyof BlackoutFormState )[] ).some( ( key ) => form[ key ] !== blank[ key ] );
+}
+
 interface AddExceptionFormProps {
 	form: BlackoutFormState;
 	onChange: ( patch: Partial< BlackoutFormState > ) => void;
@@ -211,13 +251,19 @@ interface AddExceptionFormProps {
 	isBusy: boolean;
 }
 
+/**
+ * The blackout add row. `DateField`/`TimeField` here since the drawer move: the wire wants
+ * `date` as `YYYY-MM-DD` and the two times as `HH:mm` (`ResourcesAdminController::
+ * sanitizeException()` - a regex on each), which is exactly what both fields emit; the native
+ * inputs they replace rendered the READER's locale, so the same site showed two admins two
+ * different date orders.
+ */
 function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFormProps ) {
 	return (
 		<div className="rv-row">
-			<TextControl
+			<DateField
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
-				type="date"
 				label={ __( 'Date', 'reservant' ) }
 				value={ form.date }
 				onChange={ ( value ) => onChange( { date: value } ) }
@@ -230,18 +276,16 @@ function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFor
 			/>
 			{ ! form.closedAllDay && (
 				<>
-					<TextControl
+					<TimeField
 						__next40pxDefaultSize
 						__nextHasNoMarginBottom
-						type="time"
 						label={ __( 'Start', 'reservant' ) }
 						value={ form.startTime }
 						onChange={ ( value ) => onChange( { startTime: value } ) }
 					/>
-					<TextControl
+					<TimeField
 						__next40pxDefaultSize
 						__nextHasNoMarginBottom
-						type="time"
 						label={ __( 'End', 'reservant' ) }
 						value={ form.endTime }
 						onChange={ ( value ) => onChange( { endTime: value } ) }
@@ -274,6 +318,56 @@ function blankStaffForm(): StaffFormState {
 
 function formFromResource( resource: Resource ): StaffFormState {
 	return { name: resource.name, email: resource.email ?? '', status: resource.status };
+}
+
+/**
+ * What the drawer opened with (or last saved) - the reference the discard prompt compares against
+ * before letting a dismissal throw the editor away. The two collections are held in CANONICAL
+ * string form: `serviceIds` sorted (a checkbox unticked and re-ticked lands the id back at the end
+ * of the array, and prompting over pure reordering would teach the admin the prompt cries wolf),
+ * and `rules` sorted the same way for the same reason, with the client-only row keys excluded -
+ * they exist for React, not for the record.
+ */
+interface StaffBaseline {
+	form: StaffFormState;
+	wpUserId: number | null;
+	serviceIds: string;
+	rules: string;
+}
+
+function canonicalServiceIds( serviceIds: number[] ): string {
+	return [ ...serviceIds ].sort( ( a, b ) => a - b ).join( ',' );
+}
+
+function canonicalRules( rules: RuleRow[] ): string {
+	// Weekday is a single digit (1-7), so sorting the formatted strings sorts by weekday then
+	// times without a comparator of its own.
+	return rules
+		.map( ( rule ) => `${ rule.weekday } ${ rule.start_time }-${ rule.end_time }` )
+		.sort()
+		.join( '|' );
+}
+
+function staffBaseline( form: StaffFormState, wpUserId: number | null, serviceIds: number[], rules: RuleRow[] ): StaffBaseline {
+	return { form, wpUserId, serviceIds: canonicalServiceIds( serviceIds ), rules: canonicalRules( rules ) };
+}
+
+/** Field-by-field like `ServicesScreen`'s `isDirty` - every compared value is a string, boolean or null, so `!==` is exact. */
+function isStaffDirty(
+	form: StaffFormState,
+	wpUserId: number | null,
+	serviceIds: number[],
+	rules: RuleRow[],
+	baseline: StaffBaseline
+): boolean {
+	return (
+		form.name !== baseline.form.name ||
+		form.email !== baseline.form.email ||
+		form.status !== baseline.form.status ||
+		wpUserId !== baseline.wpUserId ||
+		canonicalServiceIds( serviceIds ) !== baseline.serviceIds ||
+		canonicalRules( rules ) !== baseline.rules
+	);
 }
 
 interface StaffTableProps {
@@ -343,6 +437,16 @@ function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
  * multiple windows per weekday, and the resource's own exceptions list with delete), plus a
  * business-wide blackouts panel.
  *
+ * The editor lives in a right-hand drawer (the `ServicesScreen`/`SeatMapsScreen` pattern) rather
+ * than below the table, with Save pinned in the footer so the 7-day rules editor - the longest
+ * form in the admin - cannot scroll the primary action away. Unlike the services drawer it STAYS
+ * OPEN after a save: the per-resource blackout panel only exists for a PERSISTED row (the
+ * `null !== selected` gate below), so the FIRST save of a new staff member is what makes the
+ * second half of the editor appear - hours, save, vacation dates is one onboarding motion, and a
+ * drawer that closed on save would slam shut at exactly the moment the blackout panel became
+ * available. Re-seeding form and baseline from the server's answer keeps a close right after a
+ * landed save from prompting about changes that are not, in fact, unsaved.
+ *
  * Both exceptions panels are backed by `useExceptions()` (`GET /admin/exceptions`, Task 16b
  * gap-filler): the business-wide panel calls it with no `resourceId` (business-wide rows only), the
  * per-resource panel calls it with the selected resource's id. Neither keeps its own
@@ -358,11 +462,17 @@ export function StaffScreen() {
 	const addException = useAddException();
 	const removeException = useRemoveException();
 
+	// `selectedId` outlives the drawer deliberately: it is the list's highlight as well as the
+	// editor's target, so the row just edited stays marked after the drawer closes. `editorOpen`
+	// is its own flag - "a row is highlighted" and "the editor is up" stopped being one fact the
+	// moment the editor could be dismissed on its own.
+	const [ editorOpen, setEditorOpen ] = useState( false );
 	const [ selectedId, setSelectedId ] = useState< number | null >( null );
 	const [ form, setForm ] = useState< StaffFormState >( blankStaffForm() );
 	const [ wpUserId, setWpUserId ] = useState< number | null >( null );
 	const [ serviceIds, setServiceIds ] = useState< number[] >( [] );
 	const [ rules, setRules ] = useState< RuleRow[] >( [] );
+	const [ baseline, setBaseline ] = useState< StaffBaseline >( staffBaseline( blankStaffForm(), null, [], [] ) );
 	const [ exceptionForm, setExceptionForm ] = useState< BlackoutFormState >( blankBlackoutForm() );
 	const [ businessForm, setBusinessForm ] = useState< BlackoutFormState >( blankBlackoutForm() );
 	const [ showInactive, setShowInactive ] = useState( false );
@@ -378,8 +488,10 @@ export function StaffScreen() {
 	// A VIEW filter over the full catalog `useResources()` returns (inactive rows included), not a
 	// fetch filter - the same shape `ServicesScreen` uses, and for the same reason: without it a
 	// deactivated staff member is unreachable, so the Status select that deactivated them (rendered
-	// only for a row selected from this table) can never put them back. The selected row always stays
-	// visible so deactivating the row being edited does not make it vanish under the open form.
+	// only for a row selected from this table) can never put them back. The `id === selectedId`
+	// clause keeps the row being edited from vanishing the moment a deactivation's refetch lands -
+	// under the open drawer, and after it closes, a row that disappears reads as a deletion the
+	// admin never asked for.
 	const visibleResources = resources.filter(
 		( resource ) => showInactive || 'active' === resource.status || resource.id === selectedId
 	);
@@ -393,11 +505,18 @@ export function StaffScreen() {
 	const selected = resources.find( ( resource ) => resource.id === selectedId ) ?? null;
 
 	function selectResource( resource: Resource ): void {
+		const nextForm = formFromResource( resource );
+		const nextRules = rulesFromResource( resource );
 		setSelectedId( resource.id );
-		setForm( formFromResource( resource ) );
+		setForm( nextForm );
 		setWpUserId( resource.wp_user_id );
 		setServiceIds( resource.service_ids );
-		setRules( rulesFromResource( resource ) );
+		setRules( nextRules );
+		setBaseline( staffBaseline( nextForm, resource.wp_user_id, resource.service_ids, nextRules ) );
+		// `exceptionForm` is deliberately left alone: a save's `onSuccess` funnels through here, and
+		// wiping a half-typed blackout date because an unrelated rename was saved would be this
+		// screen discarding input nobody dismissed.
+		setEditorOpen( true );
 	}
 
 	function startNew(): void {
@@ -406,6 +525,25 @@ export function StaffScreen() {
 		setWpUserId( null );
 		setServiceIds( [] );
 		setRules( [] );
+		setBaseline( staffBaseline( blankStaffForm(), null, [], [] ) );
+		setEditorOpen( true );
+	}
+
+	/**
+	 * Every user-initiated way out of the drawer - Escape, backdrop, the X - funnels through here.
+	 * A drawer dismisses on accidents the old always-on-screen form could not have, so unsaved
+	 * input is guarded by a prompt rather than discarded silently. `window.confirm` deliberately
+	 * (the `ServicesScreen` rationale): it is synchronous and adds no Escape listener of its own,
+	 * so it cannot re-enter the overlay stacking problem a styled prompt would. The half-typed
+	 * blackout form counts as dirty too - "Add date" was never pressed, so closing is the only
+	 * thing that can lose it.
+	 */
+	function requestCloseEditor(): void {
+		const dirty = isStaffDirty( form, wpUserId, serviceIds, rules, baseline ) || isBlackoutFormDirty( exceptionForm );
+		if ( dirty && ! window.confirm( __( 'Discard unsaved changes to this staff member?', 'reservant' ) ) ) {
+			return;
+		}
+		setEditorOpen( false );
 	}
 
 	function toggleService( serviceId: number, checked: boolean ): void {
@@ -438,6 +576,9 @@ export function StaffScreen() {
 			{
 				onSuccess: ( saved ) => {
 					addToast( __( 'Staff member saved.', 'reservant' ) );
+					// The drawer stays open (see the class docblock); `selectResource` re-seeds the
+					// form AND the baseline from the server's answer, so what is on screen is what
+					// is stored and an immediate close never prompts.
 					selectResource( saved );
 				},
 				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
@@ -539,74 +680,82 @@ export function StaffScreen() {
 
 			<StaffTable resources={ visibleResources } selectedId={ selectedId } onSelect={ selectResource } />
 
-			<div className="rv-panel rv-panel__body rv-stack" data-testid="staff-editor">
-				<h2>{ null === selectedId ? __( 'New staff member', 'reservant' ) : __( 'Edit staff member', 'reservant' ) }</h2>
-
-				<TextControl
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					label={ __( 'Name', 'reservant' ) }
-					value={ form.name }
-					onChange={ ( value ) => setForm( ( current ) => ( { ...current, name: value } ) ) }
-				/>
-				<TextControl
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					type="email"
-					label={ __( 'Email', 'reservant' ) }
-					value={ form.email }
-					onChange={ ( value ) => setForm( ( current ) => ( { ...current, email: value } ) ) }
-				/>
-				<WpUserLinkControl wpUserId={ wpUserId } onChange={ setWpUserId } />
-
-				{ null !== selectedId && (
-					<SelectControl
+			{ editorOpen && (
+				<Modal
+					title={ null === selectedId ? __( 'New staff member', 'reservant' ) : __( 'Edit staff member', 'reservant' ) }
+					onRequestClose={ requestCloseEditor }
+					variant="drawer"
+					// Save alone is pinned - no paired "Cancel", because this drawer outlives its
+					// saves (the SeatMaps rule): after the first one lands that word would promise
+					// an undo it cannot deliver. The header's X and Escape are the honest ways out.
+					footer={
+						<Button variant="primary" disabled={ ! canSave } isBusy={ saveResource.isPending } onClick={ handleSave }>
+							{ __( 'Save staff member', 'reservant' ) }
+						</Button>
+					}
+				>
+					<TextControl
 						__next40pxDefaultSize
 						__nextHasNoMarginBottom
-						label={ __( 'Status', 'reservant' ) }
-						value={ form.status }
-						options={ [
-							{ label: __( 'Active', 'reservant' ), value: 'active' },
-							{ label: __( 'Inactive', 'reservant' ), value: 'inactive' },
-						] }
-						onChange={ ( value ) => setForm( ( current ) => ( { ...current, status: value as Resource[ 'status' ] } ) ) }
+						label={ __( 'Name', 'reservant' ) }
+						value={ form.name }
+						onChange={ ( value ) => setForm( ( current ) => ( { ...current, name: value } ) ) }
 					/>
-				) }
+					<TextControl
+						__next40pxDefaultSize
+						__nextHasNoMarginBottom
+						type="email"
+						label={ __( 'Email', 'reservant' ) }
+						value={ form.email }
+						onChange={ ( value ) => setForm( ( current ) => ( { ...current, email: value } ) ) }
+					/>
+					<WpUserLinkControl wpUserId={ wpUserId } onChange={ setWpUserId } />
 
-				<h3>{ __( 'Services performed', 'reservant' ) }</h3>
-				<ServicesChecklist services={ servicesQuery.data ?? [] } selectedIds={ serviceIds } onToggle={ toggleService } />
-
-				<h3>{ __( 'Weekly availability', 'reservant' ) }</h3>
-				<WeeklyRulesEditor rules={ rules } onAdd={ addRule } onRemove={ removeRule } onChange={ changeRule } />
-
-				<Button variant="primary" disabled={ ! canSave } isBusy={ saveResource.isPending } onClick={ handleSave }>
-					{ __( 'Save staff member', 'reservant' ) }
-				</Button>
-
-				{ null !== selected && (
-					<>
-						<h3>{ __( 'Exceptions (this staff member)', 'reservant' ) }</h3>
-						{ resourceExceptionsQuery.isError && (
-							<Notice status="error" isDismissible={ false }>
-								{ __( 'Could not load this staff member\'s blackout dates.', 'reservant' ) }
-							</Notice>
-						) }
-						<ExceptionsList
-							title={ __( 'Blackout dates', 'reservant' ) }
-							exceptions={ resourceExceptionsQuery.data ?? [] }
-							onDelete={ handleRemoveResourceException }
-							isBusy={ removeException.isPending }
-							isLoading={ resourceExceptionsQuery.isLoading }
+					{ null !== selectedId && (
+						<SelectControl
+							__next40pxDefaultSize
+							__nextHasNoMarginBottom
+							label={ __( 'Status', 'reservant' ) }
+							value={ form.status }
+							options={ [
+								{ label: __( 'Active', 'reservant' ), value: 'active' },
+								{ label: __( 'Inactive', 'reservant' ), value: 'inactive' },
+							] }
+							onChange={ ( value ) => setForm( ( current ) => ( { ...current, status: value as Resource[ 'status' ] } ) ) }
 						/>
-						<AddExceptionForm
-							form={ exceptionForm }
-							onChange={ ( patch ) => setExceptionForm( ( current ) => ( { ...current, ...patch } ) ) }
-							onSubmit={ handleAddResourceException }
-							isBusy={ addException.isPending }
-						/>
-					</>
-				) }
-			</div>
+					) }
+
+					<h3>{ __( 'Services performed', 'reservant' ) }</h3>
+					<ServicesChecklist services={ servicesQuery.data ?? [] } selectedIds={ serviceIds } onToggle={ toggleService } />
+
+					<h3>{ __( 'Weekly availability', 'reservant' ) }</h3>
+					<WeeklyRulesEditor rules={ rules } onAdd={ addRule } onRemove={ removeRule } onChange={ changeRule } />
+
+					{ null !== selected && (
+						<>
+							<h3>{ __( 'Exceptions (this staff member)', 'reservant' ) }</h3>
+							{ resourceExceptionsQuery.isError && (
+								<Notice status="error" isDismissible={ false }>
+									{ __( 'Could not load this staff member\'s blackout dates.', 'reservant' ) }
+								</Notice>
+							) }
+							<ExceptionsList
+								title={ __( 'Blackout dates', 'reservant' ) }
+								exceptions={ resourceExceptionsQuery.data ?? [] }
+								onDelete={ handleRemoveResourceException }
+								isBusy={ removeException.isPending }
+								isLoading={ resourceExceptionsQuery.isLoading }
+							/>
+							<AddExceptionForm
+								form={ exceptionForm }
+								onChange={ ( patch ) => setExceptionForm( ( current ) => ( { ...current, ...patch } ) ) }
+								onSubmit={ handleAddResourceException }
+								isBusy={ addException.isPending }
+							/>
+						</>
+					) }
+				</Modal>
+			) }
 
 			<div className="rv-stack rv-stack--tight" data-testid="staff-business-blackouts">
 				<h2>{ __( 'Business-wide blackouts', 'reservant' ) }</h2>

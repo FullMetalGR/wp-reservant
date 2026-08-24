@@ -13,13 +13,22 @@ import { expect, test } from '@playwright/test';
  * - `assets/src/admin/screens/StaffScreen.tsx` for the staff form - `name`/`email` fields, the
  *   per-weekday "Add window" button (not "Add hours"), and the "Services performed" checklist
  *   (checkbox label = the service's own name; a service must exist before it can be checked).
- * - `assets/src/admin/screens/ServicesScreen.tsx` for the service form - defaults already give a
- *   bookable appointment service (`type: 'appointment'`, `duration_min: 30`) once `name` is set.
+ * - `assets/src/admin/screens/ServicesScreen.tsx` for the service form - it lives in a right-hand
+ *   drawer (`Modal` with `variant="drawer"`, dialog name "New service") that CLOSES on a
+ *   successful save; defaults already give a bookable appointment service
+ *   (`type: 'appointment'`, `duration_min: 30`) once `name` is set.
  * - `assets/src/admin/components/App.tsx` for "New booking" - it lives in the SPA header, not on
  *   any one screen, and opens `ManualBookingDrawer` with no slot prefill.
  * - `assets/src/admin/screens/ManualBookingDrawer.tsx` for the drawer's own fields ("Service",
- *   "Staff", "Available times" slot buttons labelled `HH:MM`, "Customer name"/"Customer email",
- *   and the submit button "Create booking" - the sketch's guessed "Book" does not exist).
+ *   "Staff", the "Available times" slot buttons grouped inside `.rv-slots` - their labels are
+ *   the site's own `time_format` rendering, so this spec finds them by their group and never by
+ *   their text - "Customer name"/"Customer email", and the submit button "Create booking" - the
+ *   sketch's guessed "Book" does not exist).
+ * - `assets/src/admin/components/ui/DateField.tsx` for the drawer's "Date" control: a BUTTON
+ *   trigger (so `fill()` no longer applies) opening a react-day-picker popover (`role="dialog"`,
+ *   named by the field's label), month navigation labelled "Next month", day cells carrying the
+ *   bare day number. The trigger's visible text is the site's own `date_format` rendering -
+ *   wp-env's fresh-install default is `F j, Y` - which is what the post-pick assertion reads.
  *
  * The service is created before the staff member (reversed from the plan's sketch) because
  * linking only happens one way in this UI: the "Services performed" checklist on the STAFF form,
@@ -54,11 +63,13 @@ test( 'owner can configure a staff member and service, then book them end to end
 	const customerName = `Walk In E2E ${ unique }`;
 	const customerEmail = `walkin-e2e-${ unique }@example.com`;
 
-	// A week out, `yyyy-MM-dd` - inside every service's default 60-day horizon, and always in the
-	// future regardless of when in the day (or week) this test runs.
+	// A week out - inside every service's default 60-day horizon, and always in the future
+	// regardless of when in the day (or week) this test runs. Local getters, not `toISOString()`:
+	// the date is now CHOSEN through a month-grid picker, so the month caption and the day number
+	// below must come from one clock, and the UTC slice could name a different day than the
+	// local caption near midnight.
 	const bookingDate = new Date();
 	bookingDate.setDate( bookingDate.getDate() + 7 );
-	const bookingDateStr = bookingDate.toISOString().slice( 0, 10 );
 
 	// --- Log in (wp-env's own default admin account) ---------------------------------------
 	await page.goto( '/wp-login.php' );
@@ -70,10 +81,17 @@ test( 'owner can configure a staff member and service, then book them end to end
 	// --- Create a service (`reservant-services`) - defaults already make it bookable ---------
 	await page.goto( '/wp-admin/admin.php?page=reservant-services' );
 	await page.getByRole( 'button', { name: 'New service' } ).click();
-	await page.getByLabel( 'Name', { exact: true } ).fill( serviceName );
-	await page.getByRole( 'button', { name: 'Save service' } ).click();
-	// A real id came back - proven by the delete button, which only renders once `selectedId` is set.
-	await expect( page.getByRole( 'button', { name: 'Delete service' } ) ).toBeVisible();
+	const serviceDrawer = page.getByRole( 'dialog', { name: 'New service' } );
+	await expect( serviceDrawer ).toBeVisible();
+	await serviceDrawer.getByLabel( 'Name', { exact: true } ).fill( serviceName );
+	await serviceDrawer.getByRole( 'button', { name: 'Save service' } ).click();
+	// The save landed, proven twice over. The drawer closes only from the save mutation's own
+	// `onSuccess` (`ServicesScreen.handleSave` - a validation or server error leaves it open with
+	// an error toast instead), and the list behind it re-renders solely from the invalidation
+	// REFETCH of `GET /admin/services` (`useSaveService` invalidates, never inserts locally), so a
+	// row carrying this run's unique name is the server's catalog answering back, not client state.
+	await expect( serviceDrawer ).toBeHidden();
+	await expect( page.getByRole( 'row' ).filter( { hasText: serviceName } ) ).toBeVisible();
 
 	// --- Create a staff member with hours, linked to that service (`reservant-staff`) -------
 	await page.goto( '/wp-admin/admin.php?page=reservant-staff' );
@@ -112,11 +130,36 @@ test( 'owner can configure a staff member and service, then book them end to end
 	const drawer = page.getByRole( 'dialog', { name: 'New booking' } );
 	await expect( drawer ).toBeVisible();
 
-	await drawer.getByLabel( 'Date', { exact: true } ).fill( bookingDateStr );
+	// The Date control is `DateField`: a button trigger opening a month-grid popover, so the date
+	// is PICKED, not typed. The popover opens on the month of the drawer's default (the site's
+	// today); a +7-day target crosses at most one month boundary, so at most two "Next month"
+	// hops - bounded, and overshooting is impossible because the loop stops on the caption.
+	await drawer.getByLabel( 'Date', { exact: true } ).click();
+	const datePopover = drawer.getByRole( 'dialog', { name: 'Date' } );
+	await expect( datePopover ).toBeVisible();
+	const targetCaption = bookingDate.toLocaleDateString( 'en-US', { month: 'long', year: 'numeric' } );
+	const caption = datePopover.locator( '.rv-cal__caption-label' );
+	for ( let hop = 0; hop < 2 && ( await caption.innerText() ) !== targetCaption; hop += 1 ) {
+		await datePopover.getByRole( 'button', { name: 'Next month' } ).click();
+	}
+	await expect( caption ).toHaveText( targetCaption );
+	await datePopover.getByText( String( bookingDate.getDate() ), { exact: true } ).click();
+	await expect( datePopover ).toBeHidden();
+	// The trigger reads the pick back in the SITE's own date_format - `F j, Y` on a fresh
+	// wp-env install - which is this flow's one live proof that the Settings > General option
+	// crossed PHP -> bootstrap -> control rather than being hardcoded client-side.
+	await expect( drawer.getByLabel( 'Date', { exact: true } ) ).toContainText(
+		bookingDate.toLocaleDateString( 'en-US', { month: 'long', day: 'numeric', year: 'numeric' } )
+	);
+
 	await drawer.getByLabel( 'Service', { exact: true } ).selectOption( { label: serviceName } );
 	await drawer.getByLabel( 'Staff', { exact: true } ).selectOption( { label: staffName } );
 
-	const firstSlot = drawer.getByRole( 'button', { name: /^\d{2}:\d{2}$/ } ).first();
+	// Slots are found by their home - the `.rv-slots` group renders nothing but slot buttons
+	// (`AvailabilitySlots`) - never by their text: the labels follow the site's `time_format`
+	// option, so a text pattern would pin this flow to whatever Settings > General happens to
+	// hold (the old `/^\d{2}:\d{2}$/` match broke on any 12-hour site).
+	const firstSlot = drawer.locator( '.rv-slots' ).getByRole( 'button' ).first();
 	await expect( firstSlot ).toBeVisible();
 	await firstSlot.click();
 

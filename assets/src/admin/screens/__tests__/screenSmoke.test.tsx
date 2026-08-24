@@ -28,6 +28,10 @@ function setTimezone( timezone: string ): void {
 		currency: 'EUR',
 		timezone,
 		granularityMin: 5,
+		// Explicit, not inherited: the calendar screens spend this on their fetch window and
+		// title, and a missing field would silently fall through to date-fns's Sunday default -
+		// the exact leak the option exists to close.
+		startOfWeek: 1,
 	};
 }
 

@@ -1,12 +1,13 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, Modal, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
+import { Button, DateField, Modal, Notice, SelectControl, Spinner, TextControl, TimeField } from '../components/ui';
 import { bootConfig } from '../boot';
+import { formatWhen } from '../format';
 import { isReferencedConflict } from '../api/client';
 import { useCancelOccurrence, useOccurrences, useSaveOccurrence, useServices } from '../api/queries';
 import type { Occurrence, Service } from '../api/types';
 import { useToasts } from '../components/Toasts';
-import { errorMessage, siteToUtc, utcToSite } from '../../shared';
+import { errorMessage, siteToUtc } from '../../shared';
 
 /**
  * Event services only - an occurrence has no meaning for an appointment service. Inactive event
@@ -43,7 +44,7 @@ function OccurrencesTable( { occurrences, timezone, onCancel }: OccurrencesTable
 		return (
 			<div className="rv-panel rv-empty">
 				<p className="rv-empty__title">{ __( 'No dates scheduled yet', 'reservant' ) }</p>
-				<p>{ __( 'Add one below and it becomes bookable straight away.', 'reservant' ) }</p>
+				<p>{ __( 'Add one with "Add occurrence" and it becomes bookable straight away.', 'reservant' ) }</p>
 			</div>
 		);
 	}
@@ -65,10 +66,8 @@ function OccurrencesTable( { occurrences, timezone, onCancel }: OccurrencesTable
 						const cancelled = 'active' !== occurrence.status;
 						return (
 							<tr key={ occurrence.id } className={ cancelled ? 'rv-table__row--void' : undefined }>
-								<td className="rv-table__strong rv-num">
-									{ utcToSite( occurrence.start_utc, timezone ).toLocaleString() }
-								</td>
-								<td className="rv-num">{ utcToSite( occurrence.end_utc, timezone ).toLocaleString() }</td>
+								<td className="rv-table__strong rv-num">{ formatWhen( occurrence.start_utc, timezone ) }</td>
+								<td className="rv-num">{ formatWhen( occurrence.end_utc, timezone ) }</td>
 								<td className="rv-table__num">{ `${ occurrence.booked } / ${ occurrence.capacity }` }</td>
 								<td>
 									<span className={ cancelled ? 'rv-chip rv-chip--void' : 'rv-chip rv-chip--live' }>
@@ -102,6 +101,11 @@ function blankAddForm(): AddOccurrenceFormState {
 	return { date: '', startTime: '09:00', endTime: '10:00', capacity: '10' };
 }
 
+/** Field-by-field like `ServicesScreen`'s `isDirty` - every field is a string, so `!==` is exact. */
+function isAddFormDirty( form: AddOccurrenceFormState, baseline: AddOccurrenceFormState ): boolean {
+	return ( Object.keys( baseline ) as ( keyof AddOccurrenceFormState )[] ).some( ( key ) => form[ key ] !== baseline[ key ] );
+}
+
 /**
  * The events (occurrences) screen (Task 16 brief): an event-service select, the occurrence table
  * (booked/capacity, status), an add form whose site-tz date+time inputs are converted to the wire's
@@ -109,6 +113,20 @@ function blankAddForm(): AddOccurrenceFormState {
  * parser expects an unambiguous UTC wall-clock, per `OccurrencesAdminController`'s own docblock),
  * and a guarded cancel behind a confirm `Modal` (never `window.confirm` - a soft cancel that answers
  * 409 `referenced` while any booking still actively holds the occurrence).
+ *
+ * The add form lives in a right-hand drawer (the `ServicesScreen`/`SeatMapsScreen` pattern) opened
+ * by "Add occurrence", with the submit pinned in the footer. Unlike the services drawer it STAYS
+ * OPEN after a save, and unlike every other drawer it is a CREATE hopper, not an editor over a
+ * selected row: an event's schedule is entered in runs (a weekly seminar is its whole season in one
+ * sitting), so each successful add files a row, announces itself in a toast, clears the DATE and
+ * keeps the times and capacity standing for the next date in the run. Clearing only the date is
+ * also the double-add guard - an empty date disables the footer button, so a second press cannot
+ * file the same occurrence twice. Close-on-save would buy nothing here (there is no selected-row
+ * highlight to land back on) and would cost an open-pick-save cycle per date of the season.
+ *
+ * The cancel confirm and this drawer can never stack: the confirm is reached only from the table,
+ * which the drawer's backdrop covers while it is up - so unlike `ServicesScreen`, no
+ * ignore-close-while-confirm-is-up guard is needed.
  */
 export function EventsScreen() {
 	const { timezone } = bootConfig();
@@ -116,7 +134,11 @@ export function EventsScreen() {
 	const servicesQuery = useServices();
 
 	const [ serviceId, setServiceId ] = useState( 0 );
+	const [ addOpen, setAddOpen ] = useState( false );
 	const [ addForm, setAddForm ] = useState< AddOccurrenceFormState >( blankAddForm() );
+	// What the drawer opened with, or the state a successful add left behind - the reference the
+	// discard prompt compares against before letting a dismissal throw typed input away.
+	const [ addBaseline, setAddBaseline ] = useState< AddOccurrenceFormState >( blankAddForm() );
 	const [ cancelTarget, setCancelTarget ] = useState< Occurrence | null >( null );
 	const [ cancelConflict, setCancelConflict ] = useState< number | null >( null );
 
@@ -130,6 +152,26 @@ export function EventsScreen() {
 
 	function patchAddForm( patch: Partial< AddOccurrenceFormState > ): void {
 		setAddForm( ( current ) => ( { ...current, ...patch } ) );
+	}
+
+	function openAdd(): void {
+		setAddForm( blankAddForm() );
+		setAddBaseline( blankAddForm() );
+		setAddOpen( true );
+	}
+
+	/**
+	 * Every user-initiated way out of the drawer - Escape, backdrop, the X - funnels through here.
+	 * A drawer dismisses on accidents the old always-on-screen form could not have, so a picked
+	 * date is guarded by a prompt rather than discarded silently. `window.confirm` deliberately
+	 * (the `ServicesScreen` rationale): synchronous, and no Escape listener of its own to re-enter
+	 * the overlay stacking problem with.
+	 */
+	function requestCloseAdd(): void {
+		if ( isAddFormDirty( addForm, addBaseline ) && ! window.confirm( __( 'Discard this unsaved occurrence?', 'reservant' ) ) ) {
+			return;
+		}
+		setAddOpen( false );
 	}
 
 	function handleAdd(): void {
@@ -149,7 +191,12 @@ export function EventsScreen() {
 			{
 				onSuccess: () => {
 					addToast( __( 'Occurrence added.', 'reservant' ) );
-					setAddForm( blankAddForm() );
+					// The drawer stays open for the next date of the run (see the class docblock):
+					// only the date is cleared, and the baseline moves with the form so closing
+					// right after a landed add never prompts about work that is already filed.
+					const next = { ...addForm, date: '' };
+					setAddForm( next );
+					setAddBaseline( next );
 				},
 				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
 			}
@@ -225,33 +272,44 @@ export function EventsScreen() {
 						onCancel={ ( occurrence ) => setCancelTarget( occurrence ) }
 					/>
 
-					<div className="rv-panel">
-						<div className="rv-panel__head">
-							<span className="rv-panel__title">{ __( 'Add an occurrence', 'reservant' ) }</span>
-							<span className="rv-faint">{ `${ __( 'Times are entered in', 'reservant' ) } ${ timezone }` }</span>
-						</div>
-						<div className="rv-panel__body rv-stack">
+					<Button variant="primary" onClick={ openAdd }>
+						{ __( 'Add occurrence', 'reservant' ) }
+					</Button>
+
+					{ addOpen && (
+						<Modal
+							title={ __( 'Add an occurrence', 'reservant' ) }
+							onRequestClose={ requestCloseAdd }
+							variant="drawer"
+							// The submit alone is pinned - no paired "Cancel", because this drawer
+							// outlives its saves (the SeatMaps rule): after the first add lands that
+							// word would promise an undo it cannot deliver. X and Escape are the
+							// honest ways out.
+							footer={
+								<Button variant="primary" disabled={ ! canAdd } isBusy={ saveOccurrence.isPending } onClick={ handleAdd }>
+									{ __( 'Add occurrence', 'reservant' ) }
+								</Button>
+							}
+						>
+							<p className="rv-faint">{ `${ __( 'Times are entered in', 'reservant' ) } ${ timezone }` }</p>
 							<div className="rv-grid">
-								<TextControl
+								<DateField
 									__next40pxDefaultSize
 									__nextHasNoMarginBottom
-									type="date"
 									label={ __( 'Date', 'reservant' ) }
 									value={ addForm.date }
 									onChange={ ( value ) => patchAddForm( { date: value } ) }
 								/>
-								<TextControl
+								<TimeField
 									__next40pxDefaultSize
 									__nextHasNoMarginBottom
-									type="time"
 									label={ __( 'Start time', 'reservant' ) }
 									value={ addForm.startTime }
 									onChange={ ( value ) => patchAddForm( { startTime: value } ) }
 								/>
-								<TextControl
+								<TimeField
 									__next40pxDefaultSize
 									__nextHasNoMarginBottom
-									type="time"
 									label={ __( 'End time', 'reservant' ) }
 									value={ addForm.endTime }
 									onChange={ ( value ) => patchAddForm( { endTime: value } ) }
@@ -273,14 +331,15 @@ export function EventsScreen() {
 									/>
 								) }
 							</div>
+							{ /* A seat-mapped event gets NO capacity box: the server derives capacity
+							     from the grid and a client-sent value is overridden on POST
+							     (`OccurrencesAdminController`) - offering the field would promise an
+							     input the server is committed to ignoring. */ }
 							{ ! needsCapacity && null !== selectedService && (
 								<p className="rv-faint">{ __( 'Capacity is derived from this event\'s seat map.', 'reservant' ) }</p>
 							) }
-							<Button variant="primary" disabled={ ! canAdd } isBusy={ saveOccurrence.isPending } onClick={ handleAdd }>
-								{ __( 'Add occurrence', 'reservant' ) }
-							</Button>
-						</div>
-					</div>
+						</Modal>
+					) }
 				</>
 			) }
 
