@@ -1,12 +1,13 @@
 import { useMemo, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, ButtonGroup, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
+import { Button, ButtonGroup, DateField, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import { bootConfig } from '../boot';
+import { formatWhen } from '../format';
 import { useBookings, useResources, useServices } from '../api/queries';
 import type { ActiveStatus, BookingFilters, BookingListResponse, BookingSummary, Resource, Service } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
 import { BookingDrawer, statusChipClass, statusLabel } from './BookingDrawer';
-import { formatMoney, utcToSite } from '../../shared';
+import { formatMoney } from '../../shared';
 
 const PER_PAGE = 20;
 
@@ -77,19 +78,21 @@ function BookingsFilterBar( { state, resources = [], services = [], onChange, on
 	return (
 		<div className="rv-stack rv-stack--tight">
 			<div className="rv-grid">
-			<TextControl
+			{ /* Both bounds start empty, and empty means UNBOUNDED - which is why the control
+			     here must be `DateField`: it treats the empty string as a legal value and clears
+			     back to it, where a native date input's own clearing is browser chrome the site's
+			     `date_format` never reaches. */ }
+			<DateField
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
 				label={ __( 'From', 'reservant' ) }
-				type="date"
 				value={ state.from }
 				onChange={ ( value ) => onChange( { from: value } ) }
 			/>
-			<TextControl
+			<DateField
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
 				label={ __( 'To', 'reservant' ) }
-				type="date"
 				value={ state.to }
 				onChange={ ( value ) => onChange( { to: value } ) }
 			/>
@@ -190,7 +193,7 @@ function BookingsTable( { bookings = [], timezone, onRowClick }: BookingsTablePr
 									<span className={ statusChipClass( booking.status ) }>{ statusLabel( booking.status ) }</span>
 								</td>
 								<td className="rv-mono">
-									{ null === start ? '' : utcToSite( start, timezone ).toLocaleString() }
+									{ null === start ? '' : formatWhen( start, timezone ) }
 								</td>
 								<td className="rv-table__num">{ formatMoney( booking.total_minor, booking.currency ) }</td>
 							</tr>

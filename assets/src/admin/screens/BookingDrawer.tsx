@@ -2,10 +2,11 @@ import { __ } from '@wordpress/i18n';
 import { Button, Modal, Notice, Spinner } from '../components/ui';
 import type { UseMutationResult } from '@tanstack/react-query';
 import { bootConfig } from '../boot';
+import { formatWhen } from '../format';
 import { useApprove, useBooking, useCancelBooking, useOutcome, useReject } from '../api/queries';
 import type { BookingDetail, BookingStatus, BookingSummary } from '../api/types';
 import { useToasts } from '../components/Toasts';
-import { errorMessage, formatMoney, utcToSite } from '../../shared';
+import { errorMessage, formatMoney } from '../../shared';
 
 /** Every booking hold class (AGENTS.md section 2.3) plus `confirmed` - Cancel is offered on all four. */
 const CANCELLABLE_STATUSES: readonly BookingStatus[] = [ 'pending', 'awaiting_approval', 'awaiting_payment', 'confirmed' ];
@@ -155,8 +156,8 @@ function BookingDetailBody( { booking, timezone }: { booking: BookingDetail; tim
 							<tr key={ item.id }>
 								<td className="rv-table__strong">{ item.service_name ?? item.service_id }</td>
 								<td>{ item.resource_name ?? __( 'Any staff', 'reservant' ) }</td>
-								<td className="rv-num">{ utcToSite( item.start_utc, timezone ).toLocaleString() }</td>
-								<td className="rv-num">{ utcToSite( item.end_utc, timezone ).toLocaleString() }</td>
+								<td className="rv-num">{ formatWhen( item.start_utc, timezone ) }</td>
+								<td className="rv-num">{ formatWhen( item.end_utc, timezone ) }</td>
 								<td className="rv-table__num">{ formatMoney( item.price_minor, booking.currency ) }</td>
 							</tr>
 						) ) }
@@ -171,7 +172,11 @@ function BookingDetailBody( { booking, timezone }: { booking: BookingDetail; tim
 				<ul className="rv-log">
 					{ booking.audit.map( ( entry ) => (
 						<li className="rv-log__entry" key={ entry.id }>
-							<span className="rv-log__when rv-num">{ entry.created_at }</span>
+							{ /* `created_at` is `AuditLog`'s raw `gmdate('Y-m-d H:i:s')` - a UTC wire
+							     string, which is what this cell used to show while the Start/End
+							     cells above spoke the site's formats: one drawer, two clocks, and
+							     the audit one silently hours off for any site not on UTC. */ }
+							<span className="rv-log__when rv-num">{ formatWhen( entry.created_at, timezone ) }</span>
 							<span className="rv-log__what">{ entry.action }</span>
 							<span className="rv-log__who">{ entry.actor }</span>
 						</li>

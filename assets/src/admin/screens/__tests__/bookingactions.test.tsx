@@ -38,6 +38,10 @@ function setCaps( caps: string[] ): void {
 		currency: 'EUR',
 		timezone: 'Europe/Athens',
 		granularityMin: 5,
+		// The drawer's slot buttons render the site time_format on their faces now; `H:i` spells
+		// exactly the `09:00` the submit-gating tests below find them by. Which format the label
+		// follows is whenFormat.test.tsx's subject, not this file's.
+		timeFormat: 'H:i',
 	};
 }
 

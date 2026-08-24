@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, Modal, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
+import { Button, CheckboxControl, DateField, Modal, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import { addDays, format } from 'date-fns';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { bootConfig } from '../boot';
+import { bootConfig, siteFormats } from '../boot';
 import { useAdminAvailability, useManualBooking, useResources, useServices } from '../api/queries';
 import type { AvailabilityResponse, AvailabilityStart, ManualBookingSegment, Resource, Service } from '../api/types';
 import { siteToday } from '../calendar/navigation';
@@ -50,15 +50,22 @@ function staffOptionsForService( resources: Resource[], serviceId: number ): { l
 /**
  * Reads the wall-clock hour:minute straight off the server's own `local` ISO string
  * (`AvailabilityAdminController`: `$start->setTimezone($display)->format('c')`) rather than
- * round-tripping it through a `Date` and re-formatting - `date-fns`'s `format()` only ever reads a
- * `Date` through the HOST machine's local getters (the same caveat `shared/time.ts`'s
- * `utcToSite` docblock explains at length), which would silently show the wrong hour on any runner
- * not already in the site's own timezone. The string already carries the right wall-clock digits;
- * this only ever needs to extract them, never convert anything.
+ * round-tripping the instant through a `Date` - `date-fns`'s `format()` only ever reads a `Date`
+ * through the HOST machine's local getters (the same caveat `shared/time.ts`'s `utcToSite`
+ * docblock explains at length), which would silently show the wrong hour on any runner not
+ * already in the site's own timezone. The string already carries the right wall-clock digits;
+ * this only ever extracts them, then SPELLS them in the site's `time_format`
+ * (`siteFormats().time`) - a fixed `HH:MM` here put `14:30` slot buttons under a calendar gutter
+ * reading `2:00 pm` on any 12-hour site: same screen, two clocks. The `Date` handed to `format()`
+ * is a plain carrier packed with the LOCAL constructor - the exact inverse of the local getters -
+ * so the digits survive on any host; no instant, no conversion.
  */
 function formatSlotLabel( start: AvailabilityStart ): string {
 	const match = /T(\d{2}):(\d{2})/.exec( start.local );
-	return null === match ? start.local : `${ match[ 1 ] }:${ match[ 2 ] }`;
+	if ( null === match ) {
+		return start.local;
+	}
+	return format( new Date( 1970, 0, 1, Number( match[ 1 ] ), Number( match[ 2 ] ) ), siteFormats().time );
 }
 
 /** The calendar date one day after `dateStr` (`yyyy-MM-dd`), computed on real calendar dates only. */
@@ -348,13 +355,19 @@ export function ManualBookingDrawer( { onClose, initialDate, initialResourceId }
 				</>
 			}
 		>
-			<TextControl
+			{ /* `DateField`, so the drawer's date reads in the site's own `date_format` and its
+			     month grid starts on the site's week - beside a calendar whose columns do the
+			     same. The value stays `yyyy-MM-dd`, which is what `useAdminAvailability`'s range
+			     is built from. The field's Clear - a legal request on screens where empty means
+			     unbounded - lands back on the site's today here: this drawer cannot mean anything
+			     by "no date" (the slot list below is one day's answer), and fetching availability
+			     for an empty day would only trade the cleared field for an error notice. */ }
+			<DateField
 				__next40pxDefaultSize
 				__nextHasNoMarginBottom
 				label={ __( 'Date', 'reservant' ) }
-				type="date"
 				value={ date }
-				onChange={ setDate }
+				onChange={ ( value ) => setDate( '' === value ? siteToday( timezone ) : value ) }
 			/>
 
 			<SegmentsEditor

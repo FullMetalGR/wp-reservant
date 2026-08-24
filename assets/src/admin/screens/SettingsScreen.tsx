@@ -9,9 +9,10 @@ import {
 	useSettings,
 } from '../api/queries';
 import { bootConfig } from '../boot';
+import { formatWhen } from '../format';
 import type { LicenseState, LicenseStatus, SettingsPayload } from '../api/types';
 import { useToasts } from '../components/Toasts';
-import { errorMessage, utcToSite } from '../../shared';
+import { errorMessage } from '../../shared';
 
 /**
  * A TTL field is only ever meaningful as a positive whole number - `SettingsAdminController`'s own
@@ -217,7 +218,7 @@ function LicenseFacts( { license, timezone }: { license: LicenseStatus; timezone
 		return sprintf(
 			/* translators: %s: a date and time, already converted to the site's own timezone. */
 			__( '%s (site time)', 'reservant' ),
-			utcToSite( utc, timezone ).toLocaleString()
+			formatWhen( utc, timezone )
 		);
 	}
 
