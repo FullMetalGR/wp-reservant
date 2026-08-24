@@ -131,6 +131,7 @@ const MUST_CARRY_BYTES = array(
 	'build/style-widget-rtl.css',
 	'build/editor.js',
 	'build/editor.asset.php',
+	'build/fonts/LICENSE.txt',
 );
 
 /**
@@ -199,6 +200,16 @@ foreach ( SHIPPED as $entry ) {
 
 	copy_into_tree( $source, $tree . '/' . $entry );
 }
+
+// The typeface licence, carried into the tree beside the fonts it covers.
+//
+// webpack emits the two `.woff2` files into `build/fonts/` under content-hashed names and rewrites
+// the `@font-face` urls to match, so the fonts themselves ship as part of `build/`. The licence is
+// not referenced by any stylesheet, so nothing emits it, and SIL OFL 1.1 section 2 requires it to
+// travel with every copy of the fonts - a zip carrying Geist without it is a licence breach, not a
+// tidiness problem. It goes in `build/fonts/` rather than the plugin root so that the licence and
+// the files it governs cannot be separated by anybody reading the tree.
+copy_fonts_licence( $root, $tree );
 
 // `--optimize-autoloader` builds a classmap over the whole PSR-4 root, so `src/` has to be in
 // place before this runs (it is - the loop above just put it there). `--no-dev` is the entire
@@ -334,6 +345,32 @@ function remove_tree( string $path ): void {
 }
 
 /** Copies one manifest entry - a file or a whole directory - into the staged tree. */
+/**
+ * Copies the bundled typefaces' licence into the staged `build/fonts/`.
+ *
+ * Fails loudly on a missing source or a missing destination directory rather than skipping: the
+ * first means somebody removed the licence from the repository while the fonts stayed, and the
+ * second means the build stopped emitting the fonts. Both are worth a stopped release, and neither
+ * is visible in an archive listing afterwards.
+ */
+function copy_fonts_licence( string $root, string $tree ): void {
+	$source = $root . '/assets/fonts/LICENSE.txt';
+
+	if ( ! is_file( $source ) ) {
+		fail( 'assets/fonts/LICENSE.txt is missing - the bundled typefaces may not ship without it.' );
+	}
+
+	$destination = $tree . '/build/fonts';
+
+	if ( ! is_dir( $destination ) ) {
+		fail( 'build/fonts/ is not in the staged tree - the asset build stopped emitting the bundled typefaces.' );
+	}
+
+	if ( ! copy( $source, $destination . '/LICENSE.txt' ) ) {
+		fail( 'cannot copy the typeface licence into the staged tree.' );
+	}
+}
+
 function copy_into_tree( string $source, string $destination ): void {
 	if ( is_file( $source ) ) {
 		if ( ! copy( $source, $destination ) ) {
