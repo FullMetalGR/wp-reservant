@@ -331,7 +331,7 @@ export function ServicesScreen() {
 
 			<ServicesTable services={ services } selectedId={ selectedId } onSelect={ selectService } />
 
-			<div className="rv-panel rv-panel__body">
+			<div className="rv-panel rv-panel__body rv-stack">
 				<h2>{ null === selectedId ? __( 'New service', 'reservant' ) : __( 'Edit service', 'reservant' ) }</h2>
 
 				<TextControl

@@ -215,7 +215,7 @@ export function SeatMapsScreen() {
 
 			<SeatMapList seatMaps={ seatMaps } selectedId={ selectedId } lockedIds={ lockedIds } onSelect={ selectMap } onNew={ startNew } />
 
-			<div className="rv-panel rv-panel__body">
+			<div className="rv-panel rv-panel__body rv-stack">
 				<h2>{ null === selectedId ? __( 'New seat map', 'reservant' ) : __( 'Edit seat map', 'reservant' ) }</h2>
 
 				{ isLocked && (

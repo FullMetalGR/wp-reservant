@@ -61,7 +61,7 @@ function WeeklyRulesEditor( { rules, onAdd, onRemove, onChange }: WeeklyRulesEdi
 	return (
 		<div className="rv-stack rv-stack--tight">
 			{ WEEKDAYS.map( ( day ) => (
-				<div className="rv-panel rv-panel__body" key={ day.value }>
+				<div className="rv-panel rv-panel__body rv-stack rv-stack--tight" key={ day.value }>
 					<strong>{ day.label }</strong>
 					{ rules
 						.filter( ( rule ) => rule.weekday === day.value )
@@ -539,7 +539,7 @@ export function StaffScreen() {
 
 			<StaffTable resources={ visibleResources } selectedId={ selectedId } onSelect={ selectResource } />
 
-			<div className="rv-panel rv-panel__body" data-testid="staff-editor">
+			<div className="rv-panel rv-panel__body rv-stack" data-testid="staff-editor">
 				<h2>{ null === selectedId ? __( 'New staff member', 'reservant' ) : __( 'Edit staff member', 'reservant' ) }</h2>
 
 				<TextControl
