@@ -25,7 +25,11 @@
 // they keep their light rendering - a white checkbox sitting in a dark table, and a date picker
 // that opens as a white sheet.
 @mixin theme($name) {
-	color-scheme: if($name == dark, dark, light);
+	@if $name == dark {
+		color-scheme: dark;
+	} @else {
+		color-scheme: light;
+	}
 
 	@each $key, $value in map.get(s.$themes, $name) {
 		--rv-#{$key}: #{$value};
