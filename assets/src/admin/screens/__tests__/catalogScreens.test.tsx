@@ -37,10 +37,11 @@ function setBootConfig(): void {
 	};
 }
 
-function renderWithClient( ui: ReactElement ) {
-	const queryClient = new QueryClient( { defaultOptions: { queries: { retry: false }, mutations: { retry: false } } } );
+/** The optional `queryClient` lets a test seed or inspect the cache - the staff delete suite reads `['calendar']`'s invalidation off it. */
+function renderWithClient( ui: ReactElement, queryClient?: QueryClient ) {
+	const client = queryClient ?? new QueryClient( { defaultOptions: { queries: { retry: false }, mutations: { retry: false } } } );
 	return render(
-		<QueryClientProvider client={ queryClient }>
+		<QueryClientProvider client={ client }>
 			<ToastProvider>{ ui }</ToastProvider>
 		</QueryClientProvider>
 	);
@@ -850,5 +851,129 @@ describe( 'StaffScreen - the editor drawer', () => {
 				rules: [ { weekday: 2, start_time: '09:37', end_time: '17:00' } ],
 			} );
 		} );
+	} );
+} );
+
+/**
+ * Staff deletion: `DELETE /admin/resources/{id}` was served and tested server-side from the start,
+ * but no admin surface ever called it - the ServicesScreen delete flow simply never got its staff
+ * twin. These pin the flow's three outcomes (confirmed delete, the 409 `referenced` refusal with
+ * its inline deactivation offer, and the stacked confirm not taking the drawer down on Escape)
+ * plus the one wiring difference from the services delete: `['calendar']` must be invalidated too,
+ * because the grid is drawn per staff member and `['resources']` alone would leave it showing a
+ * column for somebody who no longer exists.
+ */
+describe( 'StaffScreen - the delete flow', () => {
+	beforeEach( () => {
+		setBootConfig();
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( 'DELETE' === init?.method && '/admin/resources/1' === path ) {
+				return Promise.resolve( undefined );
+			}
+			if ( path.startsWith( '/admin/resources' ) ) {
+				return Promise.resolve( { resources: [ resourceFixture( { id: 1, name: 'Alex', service_ids: [ 9 ] } ) ] } );
+			}
+			if ( path.startsWith( '/admin/services' ) ) {
+				return Promise.resolve( { services: [ serviceFixture( { id: 9, name: 'Shave' } ) ] } );
+			}
+			if ( path.startsWith( '/admin/exceptions' ) ) {
+				return Promise.resolve( { exceptions: [] } );
+			}
+			return Promise.reject( new Error( `unexpected path: ${ path }` ) );
+		} );
+	} );
+
+	it( 'delete asks first, then removes, closes the drawer, and invalidates the calendar', async () => {
+		const queryClient = new QueryClient( { defaultOptions: { queries: { retry: false }, mutations: { retry: false } } } );
+		// A cached calendar window, as CalendarScreen would have left one behind on navigation.
+		queryClient.setQueryData( [ 'calendar', { from: '2026-08-24', to: '2026-08-31' }, null ], { days: [] } );
+
+		renderWithClient( <StaffScreen />, queryClient );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Alex' } ) );
+		const drawer = screen.getByRole( 'dialog', { name: 'Edit staff member' } );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Delete staff member' } ) );
+
+		// Nothing leaves the client until the styled confirm is answered.
+		expect( mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'DELETE' === init?.method ) ).toBeUndefined();
+
+		fireEvent.click( within( screen.getByRole( 'dialog', { name: 'Delete staff member?' } ) ).getByRole( 'button', { name: 'Delete' } ) );
+
+		await waitFor( () => {
+			const del = mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'DELETE' === init?.method );
+			expect( del?.[ 0 ] ).toBe( '/admin/resources/1' );
+		} );
+		// The record the drawer was editing no longer exists, so BOTH overlays are gone - and the
+		// selection cleared with them, so no phantom highlight survives in the list.
+		await waitFor( () => expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument() );
+		expect( await screen.findByTestId( 'snackbar' ) ).toHaveTextContent( 'Staff member deleted.' );
+
+		// The wiring difference from the services delete: the removed member changes what the
+		// calendar shows, so the cached window must be marked stale alongside the catalog.
+		expect( queryClient.getQueryState( [ 'calendar', { from: '2026-08-24', to: '2026-08-31' }, null ] )?.isInvalidated ).toBe( true );
+	} );
+
+	it( 'a referenced delete refuses, offers deactivation inside the drawer, and deactivating closes it', async () => {
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( 'DELETE' === init?.method ) {
+				return Promise.reject( ApiError.fromResponse( { code: 'conflict', message: 'referenced', data: { status: 409 } }, 409 ) );
+			}
+			if ( 'PUT' === init?.method ) {
+				return Promise.resolve( resourceFixture( { id: 1, name: 'Alex', status: 'inactive', service_ids: [ 9 ] } ) );
+			}
+			if ( path.startsWith( '/admin/resources' ) ) {
+				return Promise.resolve( { resources: [ resourceFixture( { id: 1, name: 'Alex', service_ids: [ 9 ] } ) ] } );
+			}
+			if ( path.startsWith( '/admin/services' ) ) {
+				return Promise.resolve( { services: [ serviceFixture( { id: 9, name: 'Shave' } ) ] } );
+			}
+			if ( path.startsWith( '/admin/exceptions' ) ) {
+				return Promise.resolve( { exceptions: [] } );
+			}
+			return Promise.reject( new Error( `unexpected path: ${ path }` ) );
+		} );
+
+		renderWithClient( <StaffScreen /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Alex' } ) );
+		const drawer = screen.getByRole( 'dialog', { name: 'Edit staff member' } );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Delete staff member' } ) );
+
+		// Step one: the styled confirm, stacked above the drawer.
+		fireEvent.click( within( screen.getByRole( 'dialog', { name: 'Delete staff member?' } ) ).getByRole( 'button', { name: 'Delete' } ) );
+
+		// Step two: the 409 answer renders the deactivation affordance inside the still-open
+		// drawer, adjacent to the Delete button that provoked it - a Notice, not just a toast.
+		await within( drawer ).findByText( 'This staff member is still named by existing bookings and cannot be deleted.' );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Deactivate them instead.' } ) );
+
+		await waitFor( () => {
+			const put = mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'PUT' === init?.method );
+			expect( put ).toBeDefined();
+			expect( put?.[ 0 ] ).toBe( '/admin/resources/1' );
+			expect( JSON.parse( String( put?.[ 1 ]?.body ) ) ).toMatchObject( { status: 'inactive' } );
+		} );
+		// Deactivation ends the errand the delete began, so - unlike this drawer's ordinary
+		// stay-open saves - it closes; the kept selection holds the row in the list.
+		await waitFor( () => expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument() );
+	} );
+
+	it( 'Escape with the delete confirm open closes the confirm, never the drawer under it', async () => {
+		renderWithClient( <StaffScreen /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Alex' } ) );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Delete staff member' } ) );
+		expect( screen.getByRole( 'dialog', { name: 'Delete staff member?' } ) ).toBeInTheDocument();
+
+		// Both Modals listen for Escape on the document, so one keypress reaches both listeners.
+		// The drawer must ignore it while the confirm is up - otherwise dismissing the confirm
+		// would also throw away the form underneath it. The form here is CLEAN, which is exactly
+		// what makes this pin the overlay guard: without it the drawer would close silently, no
+		// discard prompt in the way.
+		fireEvent.keyDown( document, { key: 'Escape' } );
+
+		expect( screen.queryByRole( 'dialog', { name: 'Delete staff member?' } ) ).not.toBeInTheDocument();
+		expect( screen.getByRole( 'dialog', { name: 'Edit staff member' } ) ).toBeInTheDocument();
 	} );
 } );

@@ -253,6 +253,25 @@ export function useSaveResource(): UseMutationResult< Resource, Error, ResourceS
 }
 
 /**
+ * `DELETE /admin/resources/{id}` - a physical delete (`ResourcesAdminController::destroy()` takes
+ * the rules and blackout dates down with the row), refused with 409 `referenced` while any booking
+ * still names this staff member. Invalidates `calendar` alongside `resources`, exactly as
+ * `useSaveResource` does and for the section comment's reason: the grid is drawn per staff member,
+ * so a deletion that only refreshed the catalog would leave it showing a column for somebody who
+ * no longer exists.
+ */
+export function useDeleteResource(): UseMutationResult< void, Error, number > {
+	const queryClient = useQueryClient();
+	return useMutation( {
+		mutationFn: ( id: number ) => apiFetch< void >( `/admin/resources/${ id }`, { method: 'DELETE' } ),
+		onSuccess: () => {
+			void queryClient.invalidateQueries( { queryKey: [ 'resources' ] } );
+			void queryClient.invalidateQueries( { queryKey: [ 'calendar' ] } );
+		},
+	} );
+}
+
+/**
  * `GET /admin/exceptions` (Task 16b gap-filler): `resourceId` omitted lists business-wide rows
  * only, a real id lists that resource's own rows only - never a merge of the two. Query key mirrors
  * `useCalendar`'s own `resourceId ?? sentinel` shape so a business-wide list and a per-resource list

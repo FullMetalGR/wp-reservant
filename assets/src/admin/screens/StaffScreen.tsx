@@ -12,8 +12,10 @@ import {
 	TextControl,
 	TimeField,
 } from '../components/ui';
+import { isReferencedConflict } from '../api/client';
 import {
 	useAddException,
+	useDeleteResource,
 	useExceptions,
 	useRemoveException,
 	useResources,
@@ -435,7 +437,10 @@ function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
  * The staff catalog screen (Task 16 brief): a table plus an edit form (identity, the linked WP user
  * via a core `/wp/v2/users?search=` combobox, a services checklist, a 7-row weekly rules editor with
  * multiple windows per weekday, and the resource's own exceptions list with delete), plus a
- * business-wide blackouts panel.
+ * business-wide blackouts panel, plus the delete-or-deactivate flow `ServicesScreen` established:
+ * deleting a staff member the booking history still names answers 409 `referenced`
+ * (`ResourcesAdminController::destroy()`), rendered here as an inline suggestion to deactivate
+ * instead (`PUT {status: 'inactive'}`, which the guard never blocks).
  *
  * The editor lives in a right-hand drawer (the `ServicesScreen`/`SeatMapsScreen` pattern) rather
  * than below the table, with Save pinned in the footer so the 7-day rules editor - the longest
@@ -459,6 +464,7 @@ export function StaffScreen() {
 	const resourcesQuery = useResources();
 	const servicesQuery = useServices();
 	const saveResource = useSaveResource();
+	const deleteResource = useDeleteResource();
 	const addException = useAddException();
 	const removeException = useRemoveException();
 
@@ -476,6 +482,11 @@ export function StaffScreen() {
 	const [ exceptionForm, setExceptionForm ] = useState< BlackoutFormState >( blankBlackoutForm() );
 	const [ businessForm, setBusinessForm ] = useState< BlackoutFormState >( blankBlackoutForm() );
 	const [ showInactive, setShowInactive ] = useState( false );
+	// The two-step delete flow's own state (the `ServicesScreen` pair): which row a delete was
+	// refused for (409 `referenced`, rendered as the inline deactivation offer), and whether the
+	// styled confirm is stacked over the drawer right now - the flag `requestCloseEditor` reads.
+	const [ deleteConflictId, setDeleteConflictId ] = useState< number | null >( null );
+	const [ confirmDeleteOpen, setConfirmDeleteOpen ] = useState( false );
 
 	const businessExceptionsQuery = useExceptions();
 	// `selectedId ?? undefined` falls back to the business-wide query when nothing is selected - the
@@ -516,6 +527,7 @@ export function StaffScreen() {
 		// `exceptionForm` is deliberately left alone: a save's `onSuccess` funnels through here, and
 		// wiping a half-typed blackout date because an unrelated rename was saved would be this
 		// screen discarding input nobody dismissed.
+		setDeleteConflictId( null );
 		setEditorOpen( true );
 	}
 
@@ -526,19 +538,31 @@ export function StaffScreen() {
 		setServiceIds( [] );
 		setRules( [] );
 		setBaseline( staffBaseline( blankStaffForm(), null, [], [] ) );
+		setDeleteConflictId( null );
 		setEditorOpen( true );
 	}
 
 	/**
 	 * Every user-initiated way out of the drawer - Escape, backdrop, the X - funnels through here.
+	 * Two guards, the `ServicesScreen` pair:
+	 *
+	 * The delete confirm is its own `Modal`, and every `Modal` listens for Escape on the document
+	 * with no stack awareness, so one keypress would otherwise dismiss the confirm AND the drawer
+	 * under it - taking the form the admin was still inside along with it. While the confirm is
+	 * up, the drawer ignores close requests; the confirm's own listener still runs and closes just
+	 * itself.
+	 *
 	 * A drawer dismisses on accidents the old always-on-screen form could not have, so unsaved
 	 * input is guarded by a prompt rather than discarded silently. `window.confirm` deliberately
 	 * (the `ServicesScreen` rationale): it is synchronous and adds no Escape listener of its own,
-	 * so it cannot re-enter the overlay stacking problem a styled prompt would. The half-typed
-	 * blackout form counts as dirty too - "Add date" was never pressed, so closing is the only
-	 * thing that can lose it.
+	 * so it cannot re-enter the overlay stacking problem the first guard exists for. The
+	 * half-typed blackout form counts as dirty too - "Add date" was never pressed, so closing is
+	 * the only thing that can lose it.
 	 */
 	function requestCloseEditor(): void {
+		if ( confirmDeleteOpen ) {
+			return;
+		}
 		const dirty = isStaffDirty( form, wpUserId, serviceIds, rules, baseline ) || isBlackoutFormDirty( exceptionForm );
 		if ( dirty && ! window.confirm( __( 'Discard unsaved changes to this staff member?', 'reservant' ) ) ) {
 			return;
@@ -580,6 +604,56 @@ export function StaffScreen() {
 					// form AND the baseline from the server's answer, so what is on screen is what
 					// is stored and an immediate close never prompts.
 					selectResource( saved );
+				},
+				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
+			}
+		);
+	}
+
+	function handleDelete(): void {
+		if ( null === selectedId ) {
+			return;
+		}
+		setConfirmDeleteOpen( false );
+		const id = selectedId;
+		deleteResource.mutate( id, {
+			onSuccess: () => {
+				addToast( __( 'Staff member deleted.', 'reservant' ) );
+				// Deletion is the one save-shaped action after which the stay-open rule makes no
+				// sense: the record the drawer was editing no longer exists, so the drawer closes
+				// and the selection clears rather than highlighting a row that is gone.
+				setSelectedId( null );
+				setEditorOpen( false );
+			},
+			onError: ( error ) => {
+				if ( isReferencedConflict( error ) ) {
+					setDeleteConflictId( id );
+					return;
+				}
+				addToast( errorMessage( error ), 'error' );
+			},
+		} );
+	}
+
+	/**
+	 * The 409 way forward: `PUT { status: 'inactive' }`, which the referenced-delete guard never
+	 * blocks. Unlike a plain save this CLOSES the drawer (the `ServicesScreen` rule rather than
+	 * this screen's stay-open one): deactivation ends the errand the delete began - the admin is
+	 * leaving this record, not onboarding it - and the outcome reads in the list, where the kept
+	 * selection (the view filter's `id === selectedId` clause) holds the now-inactive row visible
+	 * instead of letting it vanish like the deletion that was just refused.
+	 */
+	function handleDeactivateInstead(): void {
+		if ( null === selectedId ) {
+			return;
+		}
+		saveResource.mutate(
+			{ id: selectedId, status: 'inactive' },
+			{
+				onSuccess: () => {
+					addToast( __( 'Staff member deactivated. They stay listed under "Show inactive staff".', 'reservant' ) );
+					setDeleteConflictId( null );
+					setEditorOpen( false );
 				},
 				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
 			}
@@ -688,6 +762,10 @@ export function StaffScreen() {
 					// Save alone is pinned - no paired "Cancel", because this drawer outlives its
 					// saves (the SeatMaps rule): after the first one lands that word would promise
 					// an undo it cannot deliver. The header's X and Escape are the honest ways out.
+					// Delete is deliberately not pinned here either (the ServicesScreen ruling): a
+					// destructive control permanently seated next to the primary invites the worst
+					// misclick this screen has, and its 409-conflict answer renders inline in the
+					// body where Delete itself lives, so the two halves of that flow stay adjacent.
 					footer={
 						<Button variant="primary" disabled={ ! canSave } isBusy={ saveResource.isPending } onClick={ handleSave }>
 							{ __( 'Save staff member', 'reservant' ) }
@@ -754,6 +832,37 @@ export function StaffScreen() {
 							/>
 						</>
 					) }
+
+					{ null !== selectedId && (
+						<Button variant="secondary" isDestructive isBusy={ deleteResource.isPending } onClick={ () => setConfirmDeleteOpen( true ) }>
+							{ __( 'Delete staff member', 'reservant' ) }
+						</Button>
+					) }
+
+					{ deleteConflictId === selectedId && null !== selectedId && (
+						<Notice status="warning" isDismissible={ false }>
+							{ __( 'This staff member is still named by existing bookings and cannot be deleted.', 'reservant' ) }
+							{ ' ' }
+							<Button variant="link" onClick={ handleDeactivateInstead }>
+								{ __( 'Deactivate them instead.', 'reservant' ) }
+							</Button>
+						</Notice>
+					) }
+				</Modal>
+			) }
+
+			{ /* Stacking is the stylesheet's ruling, not this file's: `.rv-overlay--centre`
+			     declares `z(modal)`, above the drawer's `z(drawer)`, so this confirm paints on
+			     top wherever it renders - it no longer rents its place from sibling order. */ }
+			{ confirmDeleteOpen && (
+				<Modal title={ __( 'Delete staff member?', 'reservant' ) } onRequestClose={ () => setConfirmDeleteOpen( false ) }>
+					<p>{ __( 'This cannot be undone. Their weekly hours and blackout dates are removed with them.', 'reservant' ) }</p>
+					<Button variant="primary" isDestructive onClick={ handleDelete }>
+						{ __( 'Delete', 'reservant' ) }
+					</Button>
+					<Button variant="tertiary" onClick={ () => setConfirmDeleteOpen( false ) }>
+						{ __( 'Cancel', 'reservant' ) }
+					</Button>
 				</Modal>
 			) }
 
