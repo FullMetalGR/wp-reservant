@@ -40,6 +40,18 @@ A new admin, and dates that read the way the site is set up.
 - **Editing happens in a panel that slides in over the list.** Services, staff, seat maps and
   events open their form to the right of the screen instead of pushing the list down the page, and
   closing one with unsaved changes asks before discarding them.
+- **A staff member can be removed.** Deleting one asks first, and says what goes with them: their
+  weekly hours and their blackout dates. Somebody who already has bookings cannot be deleted at
+  all - the admin now explains that refusal where it happens, and offers to make them inactive
+  instead, which is almost always what was meant.
+- **An event's date, time and capacity can be corrected.** Occurrences could be added and
+  cancelled but never edited, so a seminar entered an hour out had to be cancelled and retyped -
+  which is not the same thing to anybody already holding a place on it. A date cannot be moved
+  while people hold places on it, and capacity cannot drop below the seats already taken; each of
+  those says so where the edit was attempted.
+- **Rejecting and cancelling a booking ask in the plugin's own dialogs** rather than the browser's
+  unstyled prompt and confirm boxes. The rejection reason is now marked optional, which the box it
+  replaces had no way of saying.
 
 Fixed:
 

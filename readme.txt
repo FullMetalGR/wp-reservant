@@ -190,6 +190,14 @@ is a moment too late is told the slot has gone, and which part of their booking 
   format, and the day your week starts on.
 * **Editing a service, staff member, seat map or event opens a panel over the list** instead of
   pushing the list down the page, and asks before discarding unsaved changes.
+* **A staff member can be removed**, behind a confirm that says their weekly hours and blackout
+  dates go too. One who already has bookings cannot be deleted, and the admin offers to make them
+  inactive instead.
+* **An event's date, time and capacity can be corrected** instead of cancelled and retyped. A date
+  cannot be moved while people hold places on it, and capacity cannot drop below the seats already
+  taken.
+* **Rejecting and cancelling a booking ask in the plugin's own dialogs**, and the rejection reason
+  is marked optional.
 * **Fixed:** the seat map catalog counted aisles as seats, so a 120-seat room read 130; the
   processing-gap label was invisible in dark mode; edit forms had lost their spacing; the calendar
   scrolled the page instead of the grid; and an open panel hid its own title behind the admin bar.
