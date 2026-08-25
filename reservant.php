@@ -6,6 +6,7 @@
  * Requires at least: 6.6
  * Requires PHP: 8.1
  * Author: ADS Solutions
+ * License: Proprietary
  * Text Domain: reservant
  */
 

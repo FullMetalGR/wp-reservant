@@ -3,6 +3,7 @@ Tags: booking, appointments, scheduling, events, woocommerce
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 8.1
+License: Proprietary
 
 Bookings for appointments, chains, and events - with or without WooCommerce.
 
