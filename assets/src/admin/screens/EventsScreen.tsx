@@ -1,5 +1,6 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
+import { format } from 'date-fns';
 import { Button, DateField, Modal, Notice, SelectControl, Spinner, TextControl, TimeField } from '../components/ui';
 import { bootConfig } from '../boot';
 import { formatWhen } from '../format';
@@ -7,7 +8,7 @@ import { isReferencedConflict } from '../api/client';
 import { useCancelOccurrence, useOccurrences, useSaveOccurrence, useServices } from '../api/queries';
 import type { Occurrence, Service } from '../api/types';
 import { useToasts } from '../components/Toasts';
-import { errorMessage, siteToUtc } from '../../shared';
+import { ApiError, errorMessage, siteToUtc, utcToSite } from '../../shared';
 
 /**
  * Event services only - an occurrence has no meaning for an appointment service. Inactive event
@@ -36,10 +37,11 @@ function eventServiceOptions( services: Service[] ): { label: string; value: str
 interface OccurrencesTableProps {
 	occurrences: Occurrence[];
 	timezone: string;
+	onEdit: ( occurrence: Occurrence ) => void;
 	onCancel: ( occurrence: Occurrence ) => void;
 }
 
-function OccurrencesTable( { occurrences, timezone, onCancel }: OccurrencesTableProps ) {
+function OccurrencesTable( { occurrences, timezone, onEdit, onCancel }: OccurrencesTableProps ) {
 	if ( 0 === occurrences.length ) {
 		return (
 			<div className="rv-panel rv-empty">
@@ -76,9 +78,14 @@ function OccurrencesTable( { occurrences, timezone, onCancel }: OccurrencesTable
 								</td>
 								<td>
 									{ ! cancelled && (
-										<Button variant="tertiary" isDestructive onClick={ () => onCancel( occurrence ) }>
-											{ __( 'Cancel', 'reservant' ) }
-										</Button>
+										<>
+											<Button variant="tertiary" onClick={ () => onEdit( occurrence ) }>
+												{ __( 'Edit', 'reservant' ) }
+											</Button>
+											<Button variant="tertiary" isDestructive onClick={ () => onCancel( occurrence ) }>
+												{ __( 'Cancel', 'reservant' ) }
+											</Button>
+										</>
 									) }
 								</td>
 							</tr>
@@ -90,20 +97,55 @@ function OccurrencesTable( { occurrences, timezone, onCancel }: OccurrencesTable
 	);
 }
 
-interface AddOccurrenceFormState {
+/** One shape for both drawers' forms - they differ in lifecycle (see the class docblock), never in fields. */
+interface OccurrenceFormState {
 	date: string;
 	startTime: string;
 	endTime: string;
 	capacity: string;
 }
 
-function blankAddForm(): AddOccurrenceFormState {
+function blankAddForm(): OccurrenceFormState {
 	return { date: '', startTime: '09:00', endTime: '10:00', capacity: '10' };
 }
 
 /** Field-by-field like `ServicesScreen`'s `isDirty` - every field is a string, so `!==` is exact. */
-function isAddFormDirty( form: AddOccurrenceFormState, baseline: AddOccurrenceFormState ): boolean {
-	return ( Object.keys( baseline ) as ( keyof AddOccurrenceFormState )[] ).some( ( key ) => form[ key ] !== baseline[ key ] );
+function isFormDirty( form: OccurrenceFormState, baseline: OccurrenceFormState ): boolean {
+	return ( Object.keys( baseline ) as ( keyof OccurrenceFormState )[] ).some( ( key ) => form[ key ] !== baseline[ key ] );
+}
+
+/**
+ * Prefill for the edit drawer: the wire's `*_utc` instants converted into the SITE's wall clock
+ * (`utcToSite` - the same conversion `formatWhen` renders through) and spelled as the machine
+ * `yyyy-MM-dd`/`HH:mm` that `DateField`/`TimeField` store. Deliberately NOT
+ * `formatDay`/`formatClock`: those spell the site's DISPLAY formats (Settings > General), which
+ * the fields only wear on their faces - storing one would break the round trip on any site whose
+ * display formats differ from the machine shapes. One date field means one site day, same as the
+ * add form; an occurrence whose end crosses site midnight keeps its true end for as long as the
+ * end fields stay untouched, because an untouched field never goes on the wire
+ * (`handleEditSave`).
+ */
+function formFromOccurrence( occurrence: Occurrence, timezone: string ): OccurrenceFormState {
+	const start = utcToSite( occurrence.start_utc, timezone );
+	const end = utcToSite( occurrence.end_utc, timezone );
+	return {
+		date: format( start, 'yyyy-MM-dd' ),
+		startTime: format( start, 'HH:mm' ),
+		endTime: format( end, 'HH:mm' ),
+		capacity: String( occurrence.capacity ),
+	};
+}
+
+/**
+ * True for the `capacity` 409 `OccurrencesAdminController::checkGuards()` refuses a PUT with when
+ * the new capacity would fall below the seats already blocked - a DISTINCT refusal from
+ * `referenced` (`isReferencedConflict` never matches it), read the same way that helper reads its
+ * own: the machine reason rides in `ApiError.message`
+ * (`Rest\Errors::failure( new RuntimeException( 'capacity' ) )`). Local to this screen because the
+ * occurrence PUT is the only route that answers it.
+ */
+function isCapacityConflict( error: unknown ): boolean {
+	return error instanceof ApiError && 'capacity' === error.message;
 }
 
 /**
@@ -111,8 +153,10 @@ function isAddFormDirty( form: AddOccurrenceFormState, baseline: AddOccurrenceFo
  * (booked/capacity, status), an add form whose site-tz date+time inputs are converted to the wire's
  * UTC strings via `siteToUtc` (never sent as raw local strings - the server's `utcDateTime()`
  * parser expects an unambiguous UTC wall-clock, per `OccurrencesAdminController`'s own docblock),
- * and a guarded cancel behind a confirm `Modal` (never `window.confirm` - a soft cancel that answers
- * 409 `referenced` while any booking still actively holds the occurrence).
+ * a guarded cancel behind a confirm `Modal` (never `window.confirm` - a soft cancel that answers
+ * 409 `referenced` while any booking still actively holds the occurrence), and per active row an
+ * Edit that reschedules or re-sizes the occurrence through `useSaveOccurrence`'s PUT arm - the
+ * route `OccurrencesAdminController::update()` had served all along with nothing sending an `id`.
  *
  * The add form lives in a right-hand drawer (the `ServicesScreen`/`SeatMapsScreen` pattern) opened
  * by "Add occurrence", with the submit pinned in the footer. Unlike the services drawer it STAYS
@@ -124,9 +168,26 @@ function isAddFormDirty( form: AddOccurrenceFormState, baseline: AddOccurrenceFo
  * file the same occurrence twice. Close-on-save would buy nothing here (there is no selected-row
  * highlight to land back on) and would cost an open-pick-save cycle per date of the season.
  *
- * The cancel confirm and this drawer can never stack: the confirm is reached only from the table,
- * which the drawer's backdrop covers while it is up - so unlike `ServicesScreen`, no
- * ignore-close-while-confirm-is-up guard is needed.
+ * The edit drawer takes the opposite side of every one of those lifecycle calls, because it is
+ * the thing the add drawer deliberately is not: an editor over one selected row, so the
+ * `ServicesScreen` rule applies - a one-shot property sheet that CLOSES on a landed save (the
+ * result reads in the table underneath) and carries a paired Cancel in its footer, where the word
+ * promises exactly the undo it delivers since nothing lands before Save. Its patch carries ONLY
+ * the fields whose values differ from the prefill (`handleEditSave` says why presence alone trips
+ * the server's schedule guard), and the two 409 reasons the PUT can answer each get their own
+ * inline `Notice` INSIDE the drawer, where the admin is looking - the backdrop covers the spot a
+ * table-level notice like `cancelConflict`'s would land on: `referenced` means the date and time
+ * are locked while bookings actively hold the occurrence; `capacity` means the new number is
+ * below the seats already blocked, a distinct refusal `isReferencedConflict` never matches
+ * (`isCapacityConflict` does).
+ *
+ * No two of this screen's overlays can ever stack: the add drawer, the edit drawer, and the
+ * cancel confirm are each reached only from ground level - the table's row buttons and the button
+ * below it - and whichever one is up covers that ground with its backdrop. The rule matters
+ * because every `Modal` registers its Escape listener on the document with no stack awareness
+ * (one keypress would close both members of any pair), so reach-only-from-the-table is what
+ * stands in for `ServicesScreen`'s ignore-close-while-confirm-is-up guard here; keep it when
+ * adding the next overlay, or import that guard along with the stacking.
  */
 export function EventsScreen() {
 	const { timezone } = bootConfig();
@@ -135,12 +196,21 @@ export function EventsScreen() {
 
 	const [ serviceId, setServiceId ] = useState( 0 );
 	const [ addOpen, setAddOpen ] = useState( false );
-	const [ addForm, setAddForm ] = useState< AddOccurrenceFormState >( blankAddForm() );
+	const [ addForm, setAddForm ] = useState< OccurrenceFormState >( blankAddForm() );
 	// What the drawer opened with, or the state a successful add left behind - the reference the
 	// discard prompt compares against before letting a dismissal throw typed input away.
-	const [ addBaseline, setAddBaseline ] = useState< AddOccurrenceFormState >( blankAddForm() );
+	const [ addBaseline, setAddBaseline ] = useState< OccurrenceFormState >( blankAddForm() );
 	const [ cancelTarget, setCancelTarget ] = useState< Occurrence | null >( null );
 	const [ cancelConflict, setCancelConflict ] = useState< number | null >( null );
+	// The edit drawer's target row doubles as its open flag, like `cancelTarget` does for the
+	// confirm; the baseline is `formFromOccurrence`'s prefill - the dirty check's reference AND
+	// the diff `handleEditSave` patches against.
+	const [ editTarget, setEditTarget ] = useState< Occurrence | null >( null );
+	const [ editForm, setEditForm ] = useState< OccurrenceFormState >( blankAddForm() );
+	const [ editBaseline, setEditBaseline ] = useState< OccurrenceFormState >( blankAddForm() );
+	// Which 409 reason the last save attempt was refused with - the inline Notice INSIDE the
+	// drawer (see the class docblock for why not a table-level notice like `cancelConflict`).
+	const [ editRefusal, setEditRefusal ] = useState< 'referenced' | 'capacity' | null >( null );
 
 	const occurrencesQuery = useOccurrences( serviceId );
 	const saveOccurrence = useSaveOccurrence();
@@ -150,7 +220,7 @@ export function EventsScreen() {
 	const needsCapacity = null !== selectedService && null === selectedService.seat_map_id;
 	const hasEventService = ( servicesQuery.data ?? [] ).some( ( service ) => 'event' === service.type );
 
-	function patchAddForm( patch: Partial< AddOccurrenceFormState > ): void {
+	function patchAddForm( patch: Partial< OccurrenceFormState > ): void {
 		setAddForm( ( current ) => ( { ...current, ...patch } ) );
 	}
 
@@ -168,7 +238,7 @@ export function EventsScreen() {
 	 * the overlay stacking problem with.
 	 */
 	function requestCloseAdd(): void {
-		if ( isAddFormDirty( addForm, addBaseline ) && ! window.confirm( __( 'Discard this unsaved occurrence?', 'reservant' ) ) ) {
+		if ( isFormDirty( addForm, addBaseline ) && ! window.confirm( __( 'Discard this unsaved occurrence?', 'reservant' ) ) ) {
 			return;
 		}
 		setAddOpen( false );
@@ -203,6 +273,72 @@ export function EventsScreen() {
 		);
 	}
 
+	function patchEditForm( patch: Partial< OccurrenceFormState > ): void {
+		setEditForm( ( current ) => ( { ...current, ...patch } ) );
+	}
+
+	function openEdit( occurrence: Occurrence ): void {
+		const prefill = formFromOccurrence( occurrence, timezone );
+		setEditForm( prefill );
+		setEditBaseline( prefill );
+		setEditRefusal( null );
+		setEditTarget( occurrence );
+	}
+
+	/**
+	 * The edit drawer's every user-initiated way out - Escape, backdrop, the X, the footer Cancel.
+	 * Same prompt-before-discard as `requestCloseAdd`, same `window.confirm` rationale.
+	 */
+	function requestCloseEdit(): void {
+		if ( isFormDirty( editForm, editBaseline ) && ! window.confirm( __( 'Discard unsaved changes to this occurrence?', 'reservant' ) ) ) {
+			return;
+		}
+		setEditTarget( null );
+	}
+
+	function handleEditSave(): void {
+		if ( null === editTarget ) {
+			return;
+		}
+		// Only what the admin actually touched goes on the wire - a correctness rule, not thrift:
+		// the server counts a PRESENT `start_utc`/`end_utc` as touching the schedule even when the
+		// value is identical (`sanitizePatch` keeps any param sent; `checkGuards` keys on the
+		// key's presence), so always sending both would turn a bare capacity bump on a booked
+		// occurrence into a 409 `referenced` - refusing exactly the edit the schedule-only guard
+		// was shaped to allow. The date feeds both instants, so changing it touches both.
+		const startTouched = editForm.date !== editBaseline.date || editForm.startTime !== editBaseline.startTime;
+		const endTouched = editForm.date !== editBaseline.date || editForm.endTime !== editBaseline.endTime;
+		const capacityTouched = needsCapacity && editForm.capacity !== editBaseline.capacity;
+
+		saveOccurrence.mutate(
+			{
+				id: editTarget.id,
+				start_utc: startTouched ? siteToUtc( editForm.date, editForm.startTime, timezone ) : undefined,
+				end_utc: endTouched ? siteToUtc( editForm.date, editForm.endTime, timezone ) : undefined,
+				capacity: capacityTouched ? parseInt( editForm.capacity, 10 ) || 0 : undefined,
+			},
+			{
+				onSuccess: () => {
+					addToast( __( 'Occurrence updated.', 'reservant' ) );
+					// Close on success - the `ServicesScreen` rule for a one-shot property sheet:
+					// the saved result reads in the table this drawer covers.
+					setEditTarget( null );
+				},
+				onError: ( error ) => {
+					if ( isReferencedConflict( error ) ) {
+						setEditRefusal( 'referenced' );
+						return;
+					}
+					if ( isCapacityConflict( error ) ) {
+						setEditRefusal( 'capacity' );
+						return;
+					}
+					addToast( errorMessage( error ), 'error' );
+				},
+			}
+		);
+	}
+
 	function handleConfirmCancel(): void {
 		if ( null === cancelTarget ) {
 			return;
@@ -222,6 +358,7 @@ export function EventsScreen() {
 	}
 
 	const canAdd = 0 !== serviceId && '' !== addForm.date.trim() && ( ! needsCapacity || '' !== addForm.capacity.trim() );
+	const canSaveEdit = '' !== editForm.date.trim() && ( ! needsCapacity || '' !== editForm.capacity.trim() );
 
 	return (
 		<div className="rv-stack">
@@ -269,6 +406,7 @@ export function EventsScreen() {
 					<OccurrencesTable
 						occurrences={ occurrencesQuery.data ?? [] }
 						timezone={ timezone }
+						onEdit={ openEdit }
 						onCancel={ ( occurrence ) => setCancelTarget( occurrence ) }
 					/>
 
@@ -335,6 +473,84 @@ export function EventsScreen() {
 							     from the grid and a client-sent value is overridden on POST
 							     (`OccurrencesAdminController`) - offering the field would promise an
 							     input the server is committed to ignoring. */ }
+							{ ! needsCapacity && null !== selectedService && (
+								<p className="rv-faint">{ __( 'Capacity is derived from this event\'s seat map.', 'reservant' ) }</p>
+							) }
+						</Modal>
+					) }
+
+					{ null !== editTarget && (
+						<Modal
+							title={ __( 'Edit occurrence', 'reservant' ) }
+							onRequestClose={ requestCloseEdit }
+							variant="drawer"
+							// Save AND a paired Cancel - the `ServicesScreen` footer, not the add
+							// drawer's lone submit: nothing lands here before Save, so Cancel promises
+							// exactly the undo it delivers.
+							footer={
+								<>
+									<Button
+										variant="primary"
+										disabled={ ! canSaveEdit }
+										isBusy={ saveOccurrence.isPending }
+										onClick={ handleEditSave }
+									>
+										{ __( 'Save changes', 'reservant' ) }
+									</Button>
+									<Button variant="tertiary" onClick={ requestCloseEdit }>
+										{ __( 'Cancel', 'reservant' ) }
+									</Button>
+								</>
+							}
+						>
+							{ null !== editRefusal && (
+								<Notice status="warning" isDismissible={ false }>
+									{ 'referenced' === editRefusal
+										? __( 'The date and time cannot be changed while this occurrence has active bookings.', 'reservant' )
+										: __( 'Capacity cannot drop below what is already booked.', 'reservant' ) }
+								</Notice>
+							) }
+							<p className="rv-faint">{ `${ __( 'Times are entered in', 'reservant' ) } ${ timezone }` }</p>
+							<div className="rv-grid">
+								<DateField
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									label={ __( 'Date', 'reservant' ) }
+									value={ editForm.date }
+									onChange={ ( value ) => patchEditForm( { date: value } ) }
+								/>
+								<TimeField
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									label={ __( 'Start time', 'reservant' ) }
+									value={ editForm.startTime }
+									onChange={ ( value ) => patchEditForm( { startTime: value } ) }
+								/>
+								<TimeField
+									__next40pxDefaultSize
+									__nextHasNoMarginBottom
+									label={ __( 'End time', 'reservant' ) }
+									value={ editForm.endTime }
+									onChange={ ( value ) => patchEditForm( { endTime: value } ) }
+								/>
+								{ needsCapacity && (
+									<TextControl
+										__next40pxDefaultSize
+										__nextHasNoMarginBottom
+										type="number"
+										min={ 1 }
+										label={ __( 'Capacity', 'reservant' ) }
+										help={ __( 'How many people can book this date.', 'reservant' ) }
+										value={ editForm.capacity }
+										onChange={ ( value ) => patchEditForm( { capacity: value } ) }
+									/>
+								) }
+							</div>
+							{ /* Same rule as the add drawer: a seat-mapped event gets NO capacity box - but
+							     sharper here, because on PUT the server does not quietly override a sent
+							     value the way POST does, it refuses the WHOLE patch with a 400
+							     (`OccurrencesAdminController::update()`), so omitting the field is the
+							     difference between saving and not. */ }
 							{ ! needsCapacity && null !== selectedService && (
 								<p className="rv-faint">{ __( 'Capacity is derived from this event\'s seat map.', 'reservant' ) }</p>
 							) }

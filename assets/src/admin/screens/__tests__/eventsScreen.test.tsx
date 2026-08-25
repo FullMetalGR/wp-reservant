@@ -17,7 +17,11 @@ import { EventsScreen } from '../EventsScreen';
  * performs (site-tz date+times -> `siteToUtc` -> UTC wire strings) were unpinned. These pin: the
  * drawer lifecycle (open on demand, STAY OPEN across adds, date-only reset as the double-add
  * guard, discard prompt), the exact wire body, the seat-map capacity split, and the cancel
- * confirm's 409 `referenced` answer.
+ * confirm's 409 `referenced` answer. The edit-drawer suite pins the reschedule path the same way:
+ * the site-wall-clock prefill (never the wire UTC, never the display-format spellings), the
+ * touched-fields-only PUT body, the close-on-save lifecycle the add hopper deliberately lacks,
+ * and the two 409 refusals answered inline where the drawer's backdrop would hide a table-level
+ * notice.
  */
 jest.mock( '../../api/client', () => ( {
 	...jest.requireActual( '../../api/client' ),
@@ -122,6 +126,12 @@ async function pickGalaNight(): Promise< void > {
 function openAddDrawer(): HTMLElement {
 	fireEvent.click( screen.getByRole( 'button', { name: 'Add occurrence' } ) );
 	return screen.getByRole( 'dialog', { name: 'Add an occurrence' } );
+}
+
+/** Opens the edit drawer from the fixture's one active row - the only place Edit is reachable from. */
+function openEditDrawer(): HTMLElement {
+	fireEvent.click( screen.getByRole( 'button', { name: 'Edit' } ) );
+	return screen.getByRole( 'dialog', { name: 'Edit occurrence' } );
 }
 
 /**
@@ -292,6 +302,163 @@ describe( 'EventsScreen - the cancel confirm survives beside the drawer', () => 
 		expect(
 			await screen.findByText( 'This occurrence still has active bookings and cannot be cancelled.' )
 		).toBeInTheDocument();
+	} );
+} );
+
+describe( 'EventsScreen - the edit drawer', () => {
+	beforeEach( () => {
+		setBootConfig();
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( respondWithCatalog );
+	} );
+
+	it( 'prefills the SITE wall clock, and a clean footer Cancel closes without a prompt', async () => {
+		const confirmSpy = jest.spyOn( window, 'confirm' );
+		try {
+			renderWithClient( <EventsScreen /> );
+			await pickGalaNight();
+
+			const drawer = openEditDrawer();
+			// 18:00-20:00 UTC is 21:00-23:00 in Athens that August: a prefill copied off the wire
+			// strings would show the UTC clock, and one run through `formatDay`/`formatClock`
+			// would hand the fields display spellings they cannot parse back. The machine
+			// spellings below are what round-trips.
+			expect( within( drawer ).getByLabelText( 'Date' ) ).toHaveTextContent( '2026-08-07' );
+			expect( within( drawer ).getByLabelText( 'Start time' ) ).toHaveTextContent( '21:00' );
+			expect( within( drawer ).getByLabelText( 'End time' ) ).toHaveTextContent( '23:00' );
+			expect( within( drawer ).getByLabelText( 'Capacity' ) ).toHaveValue( 40 );
+
+			// The paired Cancel is the ServicesScreen footer the add drawer deliberately lacks -
+			// and an untouched form is not dirty, so no discard prompt stands in its way.
+			fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Cancel' } ) );
+			expect( confirmSpy ).not.toHaveBeenCalled();
+			expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+		} finally {
+			confirmSpy.mockRestore();
+		}
+	} );
+
+	it( 'PUTs only the touched instants to /admin/occurrences/{id}, then closes and toasts', async () => {
+		renderWithClient( <EventsScreen /> );
+		await pickGalaNight();
+		const drawer = openEditDrawer();
+
+		pickTime( drawer, 'Start time', '19:00' );
+		pickTime( drawer, 'End time', '21:30' );
+
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( 'PUT' === init?.method ) {
+				return Promise.resolve( occurrenceFixture() );
+			}
+			return respondWithCatalog( path );
+		} );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Save changes' } ) );
+
+		// The body carries the two instants siteToUtc converted from the SITE's wall clock - and
+		// NOTHING else: capacity went untouched, and an untouched field must stay off the wire
+		// because the server's guards key on a key's PRESENCE, not on whether it changed anything.
+		await waitFor( () => {
+			const put = mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'PUT' === init?.method );
+			expect( put ).toBeDefined();
+			expect( put?.[ 0 ] ).toBe( '/admin/occurrences/1' );
+			expect( JSON.parse( String( put?.[ 1 ]?.body ) ) ).toEqual( {
+				start_utc: siteToUtc( '2026-08-07', '19:00', TZ ),
+				end_utc: siteToUtc( '2026-08-07', '21:30', TZ ),
+			} );
+		} );
+
+		// Close-on-save is the ServicesScreen rule this drawer follows - the exact opposite of
+		// the add hopper beside it, which holds its ground across a whole season of adds.
+		expect( await screen.findByTestId( 'snackbar' ) ).toHaveTextContent( 'Occurrence updated.' );
+		expect( screen.queryByRole( 'dialog' ) ).not.toBeInTheDocument();
+	} );
+
+	it( 'a capacity-only change sends neither instant - presence alone would trip the schedule guard', async () => {
+		renderWithClient( <EventsScreen /> );
+		await pickGalaNight();
+		const drawer = openEditDrawer();
+
+		fireEvent.change( within( drawer ).getByLabelText( 'Capacity' ), { target: { value: '45' } } );
+
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( 'PUT' === init?.method ) {
+				return Promise.resolve( occurrenceFixture( { capacity: 45 } ) );
+			}
+			return respondWithCatalog( path );
+		} );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Save changes' } ) );
+
+		// `{capacity}` and nothing else: sending an unchanged start_utc alongside would turn this
+		// bump into a 409 `referenced` on any occurrence with active bookings - the one edit the
+		// server's schedule-only guard was explicitly shaped to allow.
+		await waitFor( () => {
+			const put = mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'PUT' === init?.method );
+			expect( put ).toBeDefined();
+			expect( JSON.parse( String( put?.[ 1 ]?.body ) ) ).toEqual( { capacity: 45 } );
+		} );
+	} );
+
+	it( 'answers the 409 referenced refusal inline and keeps the drawer open', async () => {
+		renderWithClient( <EventsScreen /> );
+		await pickGalaNight();
+		const drawer = openEditDrawer();
+
+		pickTime( drawer, 'Start time', '19:00' );
+
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( 'PUT' === init?.method ) {
+				return Promise.reject( ApiError.fromResponse( { code: 'conflict', message: 'referenced', data: { status: 409 } }, 409 ) );
+			}
+			return respondWithCatalog( path );
+		} );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Save changes' } ) );
+
+		// Inline INSIDE the drawer, where the admin is looking - the backdrop covers the spot the
+		// cancel flow's table-level notice lands on - and the drawer stays up so the times can be
+		// put back rather than lost with the dismissal.
+		expect(
+			await within( drawer ).findByText( 'The date and time cannot be changed while this occurrence has active bookings.' )
+		).toBeInTheDocument();
+		expect( screen.getByRole( 'dialog', { name: 'Edit occurrence' } ) ).toBeInTheDocument();
+	} );
+
+	it( 'answers the 409 capacity refusal with its own message - a distinct refusal, not referenced', async () => {
+		renderWithClient( <EventsScreen /> );
+		await pickGalaNight();
+		const drawer = openEditDrawer();
+
+		fireEvent.change( within( drawer ).getByLabelText( 'Capacity' ), { target: { value: '1' } } );
+
+		// `isReferencedConflict` never matches this one (`message` is 'capacity', not
+		// 'referenced'), so lumping it into the referenced wording would tell the admin their
+		// dates are locked when it is the number that is too small.
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( 'PUT' === init?.method ) {
+				return Promise.reject( ApiError.fromResponse( { code: 'conflict', message: 'capacity', data: { status: 409 } }, 409 ) );
+			}
+			return respondWithCatalog( path );
+		} );
+		fireEvent.click( within( drawer ).getByRole( 'button', { name: 'Save changes' } ) );
+
+		expect(
+			await within( drawer ).findByText( 'Capacity cannot drop below what is already booked.' )
+		).toBeInTheDocument();
+	} );
+
+	it( 'offers NO capacity box for a seat-mapped event - on PUT the server refuses the whole patch', async () => {
+		renderWithClient( <EventsScreen /> );
+
+		const eventSelect = await screen.findByLabelText( 'Event' );
+		await waitFor( () => expect( within( eventSelect ).getByText( 'Seated Recital' ) ).toBeInTheDocument() );
+		fireEvent.change( eventSelect, { target: { value: '3' } } );
+		await screen.findByText( '3 / 40' );
+
+		const drawer = openEditDrawer();
+		// Sharper than the add drawer's version of this rule: POST quietly overrides a sent
+		// capacity, but PUT answers it with a 400 refusing the WHOLE patch - so the omitted box
+		// is the difference between saving and not.
+		expect( within( drawer ).queryByLabelText( 'Capacity' ) ).not.toBeInTheDocument();
+		expect( within( drawer ).getByText( 'Capacity is derived from this event\'s seat map.' ) ).toBeInTheDocument();
 	} );
 } );
 
