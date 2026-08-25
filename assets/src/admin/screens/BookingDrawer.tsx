@@ -1,5 +1,6 @@
+import { useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Button, Modal, Notice, Spinner } from '../components/ui';
+import { Button, Modal, Notice, Spinner, TextareaControl } from '../components/ui';
 import type { UseMutationResult } from '@tanstack/react-query';
 import { bootConfig } from '../boot';
 import { formatWhen } from '../format';
@@ -257,7 +258,10 @@ export interface BookingDrawerProps {
  * and every lifecycle action (`BookingActions`) gated by both the caller's capabilities and the
  * booking's own status. Every action is a mutation + a toast + the shared
  * `['bookings','booking','calendar']` invalidation `useBookingMutation` already performs
- * (`api/queries.ts`) - this component only adds the toast and, for Reject, the reason prompt.
+ * (`api/queries.ts`) - this component only adds the toast and, for Reject and Cancel, an
+ * overlay of its own: a reason prompt and a confirm, both styled `Modal`s (never `window.prompt`
+ * or `window.confirm` - the `EventsScreen` house rule for lifecycle actions; the natives stay
+ * reserved for the editors' discard guards, where being synchronous is the point).
  */
 export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 	const { caps, timezone } = bootConfig();
@@ -268,7 +272,26 @@ export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 	const cancel = useCancelBooking();
 	const outcome = useOutcome();
 
+	const [ rejectOpen, setRejectOpen ] = useState( false );
+	const [ rejectReason, setRejectReason ] = useState( '' );
+	const [ cancelConfirmOpen, setCancelConfirmOpen ] = useState( false );
+
 	const booking = bookingQuery.data;
+
+	/**
+	 * Every user-initiated way out of the drawer - Escape, backdrop, the X - funnels through here.
+	 * Every `Modal` listens for Escape on the document with no stack awareness (`feedback.tsx`), so
+	 * while the reject prompt or the cancel confirm sits on top of this drawer, one keypress fires
+	 * BOTH listeners and would dismiss the overlay AND the drawer under it. The established fix is
+	 * the parent ignoring close requests while a nested overlay is up (`ServicesScreen`'s
+	 * `requestCloseEditor`): the overlay's own listener still runs and closes just itself.
+	 */
+	function requestClose(): void {
+		if ( rejectOpen || cancelConfirmOpen ) {
+			return;
+		}
+		onClose();
+	}
 
 	function handleApprove(): void {
 		approve.mutate( uuid, {
@@ -277,13 +300,23 @@ export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 		} );
 	}
 
+	// The reason resets on OPEN, not on close: a reason typed for one rejection must never ride
+	// along into the next booking's, and resetting here also covers the overlay's three dismissal
+	// paths without each needing to remember to clear it.
 	function handleReject(): void {
-		const reason = window.prompt( __( 'Reason for rejection (optional):', 'reservant' ) );
-		if ( null === reason ) {
-			return;
-		}
+		setRejectReason( '' );
+		setRejectOpen( true );
+	}
+
+	/**
+	 * Dismissing the overlay fires nothing (the old `window.prompt`'s `null`); confirming fires
+	 * with whatever is in the box, INCLUDING the empty string - the reason really is optional, and
+	 * an empty one must not block the rejection (the old prompt's submitted-empty behaviour).
+	 */
+	function handleConfirmReject(): void {
+		setRejectOpen( false );
 		reject.mutate(
-			{ uuid, reason },
+			{ uuid, reason: rejectReason },
 			{
 				onSuccess: () => addToast( __( 'Booking rejected.', 'reservant' ) ),
 				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
@@ -292,9 +325,11 @@ export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 	}
 
 	function handleCancel(): void {
-		if ( ! window.confirm( __( 'Cancel this booking?', 'reservant' ) ) ) {
-			return;
-		}
+		setCancelConfirmOpen( true );
+	}
+
+	function handleConfirmCancel(): void {
+		setCancelConfirmOpen( false );
 		cancel.mutate( uuid, {
 			onSuccess: () => addToast( __( 'Booking cancelled.', 'reservant' ) ),
 			onError: ( error ) => addToast( errorMessage( error ), 'error' ),
@@ -317,38 +352,75 @@ export function BookingDrawer( { uuid, onClose }: BookingDrawerProps ) {
 	}
 
 	return (
-		<Modal
-			title={ booking ? booking.customer_name : __( 'Booking', 'reservant' ) }
-			onRequestClose={ onClose }
-			variant="drawer"
-			// The actions are pinned rather than sitting under the audit trail: a booking with any
-			// history at all pushes them off the bottom, and Approve is the reason the drawer was
-			// opened.
-			footer={
-				booking && hasAnyAction( caps, booking ) ? (
-					<BookingActions
-						booking={ booking }
-						caps={ caps }
-						approve={ approve }
-						reject={ reject }
-						cancel={ cancel }
-						outcome={ outcome }
-						onApprove={ handleApprove }
-						onReject={ handleReject }
-						onCancel={ handleCancel }
-						onOutcome={ handleOutcome }
+		<>
+			<Modal
+				title={ booking ? booking.customer_name : __( 'Booking', 'reservant' ) }
+				onRequestClose={ requestClose }
+				variant="drawer"
+				// The actions are pinned rather than sitting under the audit trail: a booking with any
+				// history at all pushes them off the bottom, and Approve is the reason the drawer was
+				// opened.
+				footer={
+					booking && hasAnyAction( caps, booking ) ? (
+						<BookingActions
+							booking={ booking }
+							caps={ caps }
+							approve={ approve }
+							reject={ reject }
+							cancel={ cancel }
+							outcome={ outcome }
+							onApprove={ handleApprove }
+							onReject={ handleReject }
+							onCancel={ handleCancel }
+							onOutcome={ handleOutcome }
+						/>
+					) : undefined
+				}
+			>
+				{ bookingQuery.isLoading && <Spinner /> }
+				{ bookingQuery.isError && (
+					<Notice status="error" isDismissible={ false }>
+						{ __( 'Could not load this booking.', 'reservant' ) }
+					</Notice>
+				) }
+
+				{ booking && <BookingDetailBody booking={ booking } timezone={ timezone } /> }
+			</Modal>
+
+			{ /* Stacking is the stylesheet's ruling, not this file's: `.rv-overlay--centre`
+			     declares `z(modal)`, above the drawer's `z(drawer)`, so these confirms paint on
+			     top wherever they render (the `ServicesScreen` delete-confirm precedent). */ }
+			{ rejectOpen && (
+				<Modal title={ __( 'Reject this booking?', 'reservant' ) } onRequestClose={ () => setRejectOpen( false ) }>
+					<TextareaControl
+						__next40pxDefaultSize
+						__nextHasNoMarginBottom
+						label={ __( 'Reason for rejection', 'reservant' ) }
+						help={ __( 'Optional - leave it blank to reject without giving one.', 'reservant' ) }
+						rows={ 3 }
+						value={ rejectReason }
+						onChange={ setRejectReason }
 					/>
-				) : undefined
-			}
-		>
-			{ bookingQuery.isLoading && <Spinner /> }
-			{ bookingQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load this booking.', 'reservant' ) }
-				</Notice>
+					<Button variant="primary" isDestructive isBusy={ reject.isPending } onClick={ handleConfirmReject }>
+						{ __( 'Reject booking', 'reservant' ) }
+					</Button>
+					<Button variant="tertiary" onClick={ () => setRejectOpen( false ) }>
+						{ __( 'Keep it', 'reservant' ) }
+					</Button>
+				</Modal>
 			) }
 
-			{ booking && <BookingDetailBody booking={ booking } timezone={ timezone } /> }
-		</Modal>
+			{ cancelConfirmOpen && (
+				<Modal title={ __( 'Cancel this booking?', 'reservant' ) } onRequestClose={ () => setCancelConfirmOpen( false ) }>
+					<p>{ __( 'This cannot be undone.', 'reservant' ) }</p>
+					<Button variant="primary" isDestructive isBusy={ cancel.isPending } onClick={ handleConfirmCancel }>
+						{ __( 'Cancel booking', 'reservant' ) }
+					</Button>
+					<Button variant="tertiary" onClick={ () => setCancelConfirmOpen( false ) }>
+						{ __( 'Keep it', 'reservant' ) }
+					</Button>
+				</Modal>
+			) }
+		</>
 	);
 }

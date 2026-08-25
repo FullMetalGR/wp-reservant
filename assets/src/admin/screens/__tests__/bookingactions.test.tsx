@@ -180,6 +180,138 @@ describe( 'BookingDrawer - Approve action', () => {
 	} );
 } );
 
+/**
+ * Reject and Cancel ran on `window.prompt`/`window.confirm` before they moved to styled `Modal`s.
+ * These tests pin the parts of the native dialogs' contract that had to survive the move:
+ * dismissing fires NO mutation (prompt's `null`), and a reject submitted with the box left empty
+ * still fires, with `reason: ''` (prompt's submitted-empty string) - the reason is optional and
+ * an empty one must never block the rejection.
+ */
+describe( 'BookingDrawer - Reject overlay', () => {
+	beforeEach( () => {
+		setCaps( [ 'reservant_approve_bookings' ] );
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path ) => {
+			if ( '/admin/bookings/uuid-1' === path ) {
+				return Promise.resolve( bookingFixture( { status: 'awaiting_approval' } ) );
+			}
+			if ( '/admin/bookings/uuid-1/reject' === path ) {
+				return Promise.resolve( bookingFixture( { status: 'rejected' } ) );
+			}
+			return Promise.reject( new Error( `unexpected path: ${ path }` ) );
+		} );
+	} );
+
+	it( 'opens the reason overlay on Reject without firing the mutation', async () => {
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ jest.fn() } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Reject' } ) );
+
+		expect( await screen.findByRole( 'dialog', { name: 'Reject this booking?' } ) ).toBeInTheDocument();
+		expect( mockedApiFetch ).not.toHaveBeenCalledWith( '/admin/bookings/uuid-1/reject', expect.anything() );
+	} );
+
+	it( 'fires nothing when the overlay is dismissed - the old prompt\'s null', async () => {
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ jest.fn() } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Reject' } ) );
+		await screen.findByRole( 'dialog', { name: 'Reject this booking?' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Keep it' } ) );
+
+		expect( screen.queryByRole( 'dialog', { name: 'Reject this booking?' } ) ).not.toBeInTheDocument();
+		expect( mockedApiFetch ).not.toHaveBeenCalledWith( '/admin/bookings/uuid-1/reject', expect.anything() );
+	} );
+
+	it( 'rejects with an EMPTY reason when the box is left blank - the old prompt\'s submitted-empty string', async () => {
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ jest.fn() } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Reject' } ) );
+		await screen.findByRole( 'dialog', { name: 'Reject this booking?' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Reject booking' } ) );
+
+		await waitFor( () =>
+			expect( mockedApiFetch ).toHaveBeenCalledWith(
+				'/admin/bookings/uuid-1/reject',
+				expect.objectContaining( { method: 'POST', body: JSON.stringify( { reason: '' } ) } )
+			)
+		);
+	} );
+
+	it( 'sends a typed reason through to the endpoint', async () => {
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ jest.fn() } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Reject' } ) );
+		await screen.findByRole( 'dialog', { name: 'Reject this booking?' } );
+		fireEvent.change( screen.getByLabelText( 'Reason for rejection' ), { target: { value: 'Double booked' } } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Reject booking' } ) );
+
+		await waitFor( () =>
+			expect( mockedApiFetch ).toHaveBeenCalledWith(
+				'/admin/bookings/uuid-1/reject',
+				expect.objectContaining( { method: 'POST', body: JSON.stringify( { reason: 'Double booked' } ) } )
+			)
+		);
+	} );
+
+	it( 'one Escape closes only the overlay, not the drawer under it - the second one closes the drawer', async () => {
+		// Every `Modal` listens for Escape on the document with no stack awareness (feedback.tsx),
+		// so both the overlay's and the drawer's listeners fire on the SAME keypress. The drawer
+		// must ignore the close request while the overlay is up (its `requestClose` guard) or one
+		// press takes both.
+		const onClose = jest.fn();
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ onClose } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Reject' } ) );
+		await screen.findByRole( 'dialog', { name: 'Reject this booking?' } );
+
+		fireEvent.keyDown( document, { key: 'Escape' } );
+		expect( screen.queryByRole( 'dialog', { name: 'Reject this booking?' } ) ).not.toBeInTheDocument();
+		expect( onClose ).not.toHaveBeenCalled();
+
+		fireEvent.keyDown( document, { key: 'Escape' } );
+		expect( onClose ).toHaveBeenCalledTimes( 1 );
+	} );
+} );
+
+describe( 'BookingDrawer - Cancel confirm', () => {
+	beforeEach( () => {
+		setCaps( [ 'reservant_manage_bookings' ] );
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path ) => {
+			if ( '/admin/bookings/uuid-1' === path ) {
+				return Promise.resolve( bookingFixture( { status: 'confirmed' } ) );
+			}
+			if ( '/admin/bookings/uuid-1/cancel' === path ) {
+				return Promise.resolve( bookingFixture( { status: 'cancelled' } ) );
+			}
+			return Promise.reject( new Error( `unexpected path: ${ path }` ) );
+		} );
+	} );
+
+	it( 'asks before cancelling and fires nothing when the admin keeps the booking', async () => {
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ jest.fn() } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Cancel' } ) );
+		await screen.findByRole( 'dialog', { name: 'Cancel this booking?' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Keep it' } ) );
+
+		expect( screen.queryByRole( 'dialog', { name: 'Cancel this booking?' } ) ).not.toBeInTheDocument();
+		expect( mockedApiFetch ).not.toHaveBeenCalledWith( '/admin/bookings/uuid-1/cancel', expect.anything() );
+	} );
+
+	it( 'calls the cancel endpoint once the confirm is accepted', async () => {
+		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ jest.fn() } /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Cancel' } ) );
+		await screen.findByRole( 'dialog', { name: 'Cancel this booking?' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Cancel booking' } ) );
+
+		await waitFor( () =>
+			expect( mockedApiFetch ).toHaveBeenCalledWith( '/admin/bookings/uuid-1/cancel', expect.objectContaining( { method: 'POST' } ) )
+		);
+	} );
+} );
+
 describe( 'ManualBookingDrawer - submit gating', () => {
 	beforeEach( () => {
 		setCaps( [ 'reservant_manage_bookings' ] );
