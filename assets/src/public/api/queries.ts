@@ -65,7 +65,7 @@ export function useAvailability( items: ChainItem[], from: string, to: string ):
 }
 
 /**
- * The seat grid for one occurrence of a seat-mapped event. Enabled only once a sitting is
+ * The seat grid for one occurrence of a seat-mapped event. Enabled only once an occurrence is
  * chosen, and as staleness-intolerant as availability itself, for the same reason: `claimed` is
  * live contention, and a stale grid offers a seat whose hold is a guaranteed 409. The hold's
  * `seat_taken` recovery invalidates this key to redraw the room.

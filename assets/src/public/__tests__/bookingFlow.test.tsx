@@ -726,7 +726,7 @@ describe( 'BookingFlow', () => {
 
 	it( 'books a seat-mapped event through the seat picker, seats stated by id', async () => {
 		// The mapped twin of the walk above: the catalog flags the event `seat_mapped`, so the
-		// places count never renders - choosing a sitting stays on the when step and reveals the
+		// places count never renders - choosing an occurrence stays on the when step and reveals the
 		// grid, whose own Continue is the road forward once at least one seat is picked.
 		const mappedCatalog = SERVICES.map( ( service ) =>
 			9 === service.id ? { ...service, seat_mapped: true } : service
@@ -810,7 +810,7 @@ describe( 'BookingFlow', () => {
 		await act( async () => {} );
 	} );
 
-	it( 'a seat race keeps the sitting, clears the dead picks, and redraws the grid', async () => {
+	it( 'a seat race keeps the occurrence, clears the dead picks, and redraws the grid', async () => {
 		const mappedCatalog = SERVICES.map( ( service ) =>
 			9 === service.id ? { ...service, seat_mapped: true } : service
 		);
@@ -858,7 +858,7 @@ describe( 'BookingFlow', () => {
 		fireEvent.click( screen.getByRole( 'button', { name: 'Continue' } ) );
 		await submitDetails();
 
-		// Back on the when step with the server's own sentence; the sitting SURVIVES (the seat
+		// Back on the when step with the server's own sentence; the occurrence SURVIVES (the seat
 		// grid is still up), the 409 invalidation refetched it, and the lost seat now renders
 		// claimed with the pick pruned - so Continue is barred again.
 		expect( await screen.findByText( 'That seat was just taken.' ) ).toBeInTheDocument();

@@ -217,8 +217,8 @@ test( 'owner can configure a staff member and service, then book them end to end
  *   that starts open on a dateless event ("Add occurrence", capacity DERIVED for a mapped
  *   event - no capacity box at all).
  * - `assets/src/admin/screens/ManualBookingModal.tsx` for the fork: the first Service select
- *   carries an Events optgroup, the when step becomes the sittings panel (`.rv-slotgrid`
- *   buttons carrying the time span and the free count), and a chosen sitting reveals the
+ *   carries an Events optgroup, the when step becomes the occurrences panel (`.rv-slotgrid`
+ *   buttons carrying the time span and the free count), and a chosen occurrence reveals the
  *   `SeatGrid` below - seats by their labels, the picked pair quoted by name and TOTAL on the
  *   summary. 20.00 base + 50% on the zoned A1 = 30.00, plus base A2 = 50.00 total, which is
  *   also what the bookings list and the booking dialog's item table must both read back.
@@ -303,7 +303,7 @@ test( 'owner paints a zoned seat map and sells two seats through the wizard', as
 	await expect( dialog.getByRole( 'button', { name: 'Add segment' } ) ).toHaveCount( 0 );
 	await dialog.getByRole( 'button', { name: 'Continue' } ).click();
 
-	// The sittings panel: only the filed day is enabled on the calendar; its one sitting
+	// The occurrences panel: only the filed day is enabled on the calendar; its one occurrence
 	// carries the span and the derived free count.
 	const monthGrid = dialog.locator( '.rv-cal' );
 	const wizardCaption = monthGrid.locator( '.rv-cal__caption-label' );
@@ -311,11 +311,11 @@ test( 'owner paints a zoned seat map and sells two seats through the wizard', as
 		await monthGrid.getByRole( 'button', { name: 'Next month' } ).click();
 	}
 	await monthGrid.getByText( String( occurrenceDate.getDate() ), { exact: true } ).click();
-	const sitting = dialog.locator( '.rv-slotgrid' ).getByRole( 'button' ).first();
-	await expect( sitting ).toContainText( '(5 free)' );
-	await sitting.click();
+	const occurrence = dialog.locator( '.rv-slotgrid' ).getByRole( 'button' ).first();
+	await expect( occurrence ).toContainText( '(5 free)' );
+	await occurrence.click();
 
-	// The seat grid the sitting reveals: the zoned A1 plus the base A2.
+	// The seat grid the occurrence reveals: the zoned A1 plus the base A2.
 	await dialog.getByRole( 'button', { name: 'A1', exact: true } ).click();
 	await dialog.getByRole( 'button', { name: 'A2', exact: true } ).click();
 	await dialog.getByRole( 'button', { name: 'Continue' } ).click();

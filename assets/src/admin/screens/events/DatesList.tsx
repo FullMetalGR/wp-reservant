@@ -22,8 +22,8 @@ export function siteTime( utc: string, timezone: string ): string {
 	return formatClock( clock );
 }
 
-/** "07:00 - 08:00": one Time cell for the whole sitting, spelled the way the site spells a clock.
- * Exported for the manual-booking wizard's occurrence pane - the same sitting must read the same there. */
+/** "07:00 - 08:00": one Time cell for the whole occurrence, spelled the way the site spells a clock.
+ * Exported for the manual-booking wizard's occurrence pane - the same occurrence must read the same there. */
 export function timeRange( startUtc: string, endUtc: string, timezone: string ): string {
 	return `${ siteTime( startUtc, timezone ) } - ${ siteTime( endUtc, timezone ) }`;
 }
@@ -79,7 +79,7 @@ interface DateRowProps {
  * One filed date, spent as a DATE column and a TIME column - the date printed once, not once per
  * cell. A PAST date carries no Edit and no Cancel: editing the time of a
  * date that already happened rewrites history under the bookings honoured against it, and voiding
- * a sitting that already ran is a booking-level act. A cancelled date stays listed - the row is a
+ * an occurrence that already ran is a booking-level act. A cancelled date stays listed - the row is a
  * fact about that date - but soft-cancel is final at this level, so it carries no actions either.
  *
  * The actions are LINK buttons on purpose. A filled destructive button repeated on every row

@@ -25,7 +25,7 @@ interface OccurrencePickerProps {
 	onSelect: ( occurrence: OccurrenceOption ) => void;
 	/**
 	 * The chosen occurrence, marked `aria-pressed` - only meaningful on a seat-mapped event,
-	 * where choosing a sitting REVEALS its seat grid and this list stays on screen beside the
+	 * where choosing an occurrence REVEALS its seat grid and this list stays on screen beside the
 	 * choice. The open-capacity flow leaves it null: there, a choice moves straight on and no
 	 * pressed state ever renders.
 	 */

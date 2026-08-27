@@ -212,15 +212,15 @@ test( 'a visitor books a two-segment chain and cancels it through the manage lin
  * Every run files its OWN occurrence for GridShow (over WP-CLI `eval`, `OccurrenceRepository`
  * directly - the same container the fixture seeds through), because seats deplete: the
  * fixture's shared `grid_occ` would run out of A-row after a few local iterations and the
- * assertion "A1 is free, then taken" would rot. The fresh sitting starts fully free by
- * construction, so the labels this spec clicks are deterministic. The sitting is re-found
- * after the booking by its own rendered when-text, never by position - leftover sittings from
+ * assertion "A1 is free, then taken" would rot. The fresh occurrence starts fully free by
+ * construction, so the labels this spec clicks are deterministic. The occurrence is re-found
+ * after the booking by its own rendered when-text, never by position - leftover occurrences from
  * earlier local runs may surround it.
  *
  * Selectors, read off the components: `SeatPicker.tsx` for the grid (`.reservant-seat-grid`,
  * seat buttons carrying their labels, `--taken` rendered as a DISABLED button), the priced
  * legend and the running summary; `BookingFlow.tsx` for the mapped-event when step - NO
- * "Number of places" input (that is open seating's control), the sittings list staying on
+ * "Number of places" input (that is open seating's control), the occurrences list staying on
  * screen beside the revealed grid, and the grid's own Continue gating on a pick.
  */
 test( 'a visitor picks two seats on the grid, and a second visitor finds them taken', async ( { page, browser, baseURL } ) => {
@@ -228,7 +228,7 @@ test( 'a visitor picks two seats on the grid, and a second visitor finds them ta
 	const customerName = `Seat Picker E2E ${ unique }`;
 	const customerEmail = `seatpick-e2e-${ unique }@example.com`;
 
-	// The fresh sitting: 40 days out (inside the 60-day horizon), at a per-run unique minute so
+	// The fresh occurrence: 40 days out (inside the 60-day horizon), at a per-run unique minute so
 	// two quick local iterations cannot collide on the exact instant.
 	const start = new Date( Date.now() + 40 * 86400 * 1000 );
 	start.setUTCSeconds( 0, 0 );
@@ -253,18 +253,18 @@ test( 'a visitor picks two seats on the grid, and a second visitor finds them ta
 		.click();
 	await page.getByRole( 'button', { name: 'Continue' } ).click();
 
-	// A mapped event has NO places count - the grid is the count. The sitting is found by its
+	// A mapped event has NO places count - the grid is the count. The occurrence is found by its
 	// fully-free "8 places left" (only a fresh one qualifies) and its when-text is captured to
-	// re-find the same sitting later among any leftovers.
+	// re-find the same occurrence later among any leftovers.
 	await expect( flow ).toHaveAttribute( 'data-step', 'when' );
 	await expect( page.getByLabel( 'Number of places' ) ).toHaveCount( 0 );
-	const sitting = page
+	const occurrence = page
 		.locator( '.reservant-occurrence-picker__choice' )
 		.filter( { hasText: '8 places left' } )
 		.first();
-	await expect( sitting ).toBeVisible();
-	const sittingWhen = ( await sitting.locator( '.reservant-occurrence-picker__when' ).innerText() ).trim();
-	await sitting.click();
+	await expect( occurrence ).toBeVisible();
+	const occurrenceWhen = ( await occurrence.locator( '.reservant-occurrence-picker__when' ).innerText() ).trim();
+	await occurrence.click();
 
 	// The revealed grid: eight free seats; Continue stays barred until a pick exists, and the
 	// running summary prices the picks (GridShow's base is 10.00 each).
@@ -301,12 +301,12 @@ test( 'a visitor picks two seats on the grid, and a second visitor finds them ta
 		.click();
 	await revisit.getByRole( 'button', { name: 'Continue' } ).click();
 
-	const soldSitting = revisit
+	const soldOccurrence = revisit
 		.locator( '.reservant-occurrence-picker__choice' )
-		.filter( { hasText: sittingWhen } )
+		.filter( { hasText: occurrenceWhen } )
 		.first();
-	await expect( soldSitting ).toContainText( '6 places left' );
-	await soldSitting.click();
+	await expect( soldOccurrence ).toContainText( '6 places left' );
+	await soldOccurrence.click();
 
 	const revisitGrid = revisit.locator( '.reservant-seat-grid' );
 	await expect( revisitGrid.getByRole( 'button', { name: 'A1', exact: true } ) ).toBeDisabled();

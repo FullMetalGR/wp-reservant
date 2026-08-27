@@ -212,7 +212,7 @@ function expiryOf( held: HeldBooking | null ): Date | null {
 		: null;
 }
 
-/** A pick moves to details unless it is a mapped event's sitting - only HALF of the when answer there. */
+/** A pick moves to details unless it is a mapped event's occurrence - only HALF of the when answer there. */
 function pickAdvances( picked: OccurrenceOption | null, seatMapped: boolean ): boolean {
 	return null === picked || ! seatMapped;
 }
@@ -269,10 +269,10 @@ function useVisitorFocus(
 }
 
 /**
- * What a hold 409 sends back to be re-chosen. A seat race keeps the SITTING: the visitor's
+ * What a hold 409 sends back to be re-chosen. A seat race keeps the OCCURRENCE: the visitor's
  * choice of day survives, the 409's invalidation redraws its grid, and the prune effect clears
  * the picks that died - only the seats are re-chosen. An open event's conflict clears the
- * sitting exactly as before: capacity is per sitting, and re-offering it unchanged would invite
+ * occurrence exactly as before: capacity is per occurrence, and re-offering it unchanged would invite
  * the identical refusal.
  */
 function conflictResets( seatMapped: boolean, clearPicks: () => void, clearOccurrence: () => void ): void {
@@ -607,7 +607,7 @@ interface WhenStepProps {
 	seatMapped: boolean;
 	occurrence: OccurrenceOption | null;
 	/**
-	 * The seat leg a chosen sitting reveals, mapped events only - rendered by the FLOW, where the
+	 * The seat leg a chosen occurrence reveals, mapped events only - rendered by the FLOW, where the
 	 * seat selection lives, and handed down as a slot (the admin wizard's `EventWhenStep`
 	 * composition): the pick is half of this step's answer, so it renders here, but its state
 	 * was never this step's to hold.
@@ -714,8 +714,8 @@ interface EventLegProps {
 }
 
 /**
- * The when step's event half: the sittings, and either an open-seating places count or - on a
- * seat-mapped event - the seat leg the flow slotted in below the list. The chosen sitting
+ * The when step's event half: the occurrences, and either an open-seating places count or - on a
+ * seat-mapped event - the seat leg the flow slotted in below the list. The chosen occurrence
  * stays `aria-pressed` only where the list remains on screen beside its grid.
  */
 function EventLeg( {
@@ -1049,9 +1049,9 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 
 	/**
 	 * Both pick kinds land here: store the one that happened, clear the other, move to details.
-	 * EXCEPT a sitting of a seat-mapped event, whose pick is only HALF of the when answer
+	 * EXCEPT an occurrence of a seat-mapped event, whose pick is only HALF of the when answer
 	 * (`pickAdvances`): it stays on the when step and reveals the seat grid, and the grid's own
-	 * Continue is what moves on (`onSeatsContinue`). Re-picking a sitting starts its seat
+	 * Continue is what moves on (`onSeatsContinue`). Re-picking an occurrence starts its seat
 	 * choice over.
 	 */
 	const handlePick = ( start: SlotStart | null, picked: OccurrenceOption | null ): void => {

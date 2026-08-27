@@ -104,7 +104,7 @@ describe( 'generateDates - monthly on the same date', () => {
 		const run = generateDates( '2026-01-31', rule( { unit: 'monthsByDate', until: '2026-12-31' } ), MONDAY );
 
 		// February, April, June, September and November are absent, not moved to the 28th or 30th:
-		// a class the owner set for the 31st does not silently acquire a February sitting.
+		// a class the owner set for the 31st does not silently acquire a February occurrence.
 		expect( run.dates ).toEqual( [
 			'2026-01-31',
 			'2026-03-31',
@@ -205,7 +205,7 @@ describe( 'the DST property the whole design rests on', () => {
 
 		// Every date still reads 21:00 in Athens. The UTC hour is what absorbs the change, which is
 		// the exact inverse of what a generator walking UTC instants by 168 hours would produce -
-		// that one keeps 19:00Z and quietly moves the last two sittings to 22:00 local.
+		// that one keeps 19:00Z and quietly moves the last two occurrences to 22:00 local.
 		expect( wire ).toEqual( [ '2027-03-23 19:00:00', '2027-03-30 18:00:00', '2027-04-06 18:00:00' ] );
 	} );
 

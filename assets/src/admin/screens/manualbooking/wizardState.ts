@@ -2,7 +2,7 @@
  * The manual-booking wizard's one state: every answer the owner gives, and every rule about
  * which answers die when an earlier one changes. The wizard used to hold eleven `useState`
  * atoms whose staleness rules lived in three separate effects; here the answers are one
- * reducer whose transitions ARE the rules, so "a sitting dies with its day" is a branch of
+ * reducer whose transitions ARE the rules, so "an occurrence dies with its day" is a branch of
  * `wizardReducer` a test can pin directly instead of a coincidence of effect wiring.
  *
  * The module owns the ANSWERS, never the reads: services, availability, occurrences and the
@@ -35,7 +35,7 @@ export interface WizardState {
 	sameStaff: boolean;
 	/** The appointment branch's pick: one of the availability endpoint's own starts, verbatim. */
 	selectedStart: AvailabilityStart | null;
-	/** The event branch's picks: the sitting, then its places - by seat on a mapped event. */
+	/** The event branch's picks: the occurrence, then its places - by seat on a mapped event. */
 	occurrenceId: number | null;
 	pickedSeats: number[];
 	places: string;
@@ -81,7 +81,7 @@ export function initialWizardState( args: InitialWizardArgs ): WizardState {
 }
 
 /**
- * The chain's identity for staleness: a previously-chosen slot or sitting is only valid for the
+ * The chain's identity for staleness: a previously-chosen slot or occurrence is only valid for the
  * exact segments it was offered under, so a transition compares this key before and after.
  */
 function chainKey( segments: SegmentState[] ): string {
@@ -126,7 +126,7 @@ function segmentsAfterUpdate(
 /**
  * Every transition, and every staleness rule as part of the transition that triggers it:
  * a changed day or chain clears both branches' when answers, a changed staff preference clears
- * only the slot (the preference means nothing to a sitting), and a changed sitting clears the
+ * only the slot (the preference means nothing to an occurrence), and a changed occurrence clears the
  * seats picked under the old one. An answer re-given unchanged clears nothing.
  */
 export function wizardReducer( state: WizardState, action: WizardAction ): WizardState {
@@ -200,7 +200,7 @@ export function placesCount( state: WizardState ): number {
 }
 
 /**
- * What lets `Continue` leave the when step: a slot on the appointment branch; a sitting plus its
+ * What lets `Continue` leave the when step: a slot on the appointment branch; an occurrence plus its
  * places (by seat name on a mapped event) on the event branch - which is also what forces a
  * fresh pick after an edit invalidated the old.
  */
@@ -272,7 +272,7 @@ export function useWizardState( args: InitialWizardArgs & { services: Service[] 
  * content-keyed watch is the shared `useClaimPrune`; the toast is this wizard's own addition
  * (the widget prunes silently - its claimed seats render struck out instead). Lives apart from
  * `useWizardState` because the claims arrive on the seats query, which itself reads the wizard's
- * chosen sitting: the modal wires the two together.
+ * chosen occurrence: the modal wires the two together.
  */
 export function usePruneClaimed(
 	claimed: number[] | undefined,

@@ -967,7 +967,7 @@ UI, not data.
      number across aisles), a fill helper for the boring rectangle, and a zones panel whose
      modifiers show resolved against the site currency. The manual-booking wizard books EVENTS
      too: the first service select carries an Events optgroup, and choosing one swaps the when
-     step for the sittings panel with the seat grid (or a places count) below - the same picker
+     step for the occurrences panel with the seat grid (or a places count) below - the same picker
      shape the widget's visitors get, priced off the same seats endpoint. The calendar
      and bookings filters, Settings sectioned with Opening hours in it, and the three derived
      occurrence fields (`occurrences_total`, `occurrences_upcoming`, `next_start_utc`) computed for

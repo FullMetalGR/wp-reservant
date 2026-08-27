@@ -83,7 +83,7 @@ function seatsResponse(): OccurrenceSeats {
 /**
  * The catalog the fork chooses from: an appointment (the default the effect lands on), a
  * seat-mapped event, and an open-capacity one. The occurrences route answers per service, the
- * seats route only for the mapped event's sitting - an open event has no grid to answer with.
+ * seats route only for the mapped event's occurrence - an open event has no grid to answer with.
  */
 function stubEventWires(): void {
 	const services = [
@@ -144,7 +144,7 @@ beforeEach( () => {
 } );
 
 describe( 'ManualBookingModal - the event branch', () => {
-	it( 'books a seat-mapped event end to end: sitting, named seats, server-priced total', async () => {
+	it( 'books a seat-mapped event end to end: occurrence, named seats, server-priced total', async () => {
 		renderWithClient( <ManualBookingModal onClose={ jest.fn() } initialDate="2026-09-03" /> );
 
 		// The fork: the first select carries the Events optgroup; choosing one collapses the
@@ -158,10 +158,10 @@ describe( 'ManualBookingModal - the event branch', () => {
 
 		await continueStep();
 
-		// The event when panel: the day's sitting as a slot-shaped button carrying its span and
+		// The event when panel: the day's occurrence as a slot-shaped button carrying its span and
 		// the places left.
-		const sitting = await screen.findByRole( 'button', { name: '15:00 - 17:00 (2 free)' } );
-		fireEvent.click( sitting );
+		const occurrence = await screen.findByRole( 'button', { name: '15:00 - 17:00 (2 free)' } );
+		fireEvent.click( occurrence );
 
 		// The seat grid: a claimed seat renders present but not for sale; picking two updates
 		// the strip's gate.
@@ -219,7 +219,7 @@ describe( 'ManualBookingModal - the event branch', () => {
 		} );
 	} );
 
-	it( 'a day with no sittings says so, and the strip records the sitting once chosen', async () => {
+	it( 'a day with no occurrences says so, and the strip records the occurrence once chosen', async () => {
 		renderWithClient( <ManualBookingModal onClose={ jest.fn() } initialDate="2026-09-04" /> );
 
 		const select = await screen.findByLabelText( 'Service' );
@@ -229,7 +229,7 @@ describe( 'ManualBookingModal - the event branch', () => {
 
 		expect( await screen.findByText( 'No sittings on this day - pick one of the open days on the calendar.' ) ).toBeInTheDocument();
 
-		// The sitting's own day is enabled on the calendar; picking it redraws the pane in place.
+		// The occurrence's own day is enabled on the calendar; picking it redraws the pane in place.
 		fireEvent.click( screen.getByText( '3' ) );
 		fireEvent.click( await screen.findByRole( 'button', { name: '15:00 - 17:00 (2 free)' } ) );
 

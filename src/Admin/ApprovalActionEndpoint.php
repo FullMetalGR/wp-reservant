@@ -110,7 +110,7 @@ final class ApprovalActionEndpoint {
 			// The booking has already moved on (approved/rejected/expired elsewhere) or this
 			// specific link's own expiry has passed: a benign, expected replay - "no longer
 			// valid", not a 403. Anything else that fails to verify while the booking is still
-			// sitting there waiting, unexpired, can only be a forged or corrupted signature.
+			// occurrence there waiting, unexpired, can only be a forged or corrupted signature.
 			$stillPending = BookingStatus::AwaitingApproval->value === $booking['status'] && $now->getTimestamp() <= $exp;
 			if ( $stillPending ) {
 				$this->badSignature();

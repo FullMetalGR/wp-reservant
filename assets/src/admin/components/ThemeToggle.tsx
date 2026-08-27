@@ -3,7 +3,7 @@ import { __ } from '@wordpress/i18n';
 /**
  * Light, dark, or follow the operating system.
  *
- * The choice is a property of the screen somebody is sitting at, not of the site or the user
+ * The choice is a property of the screen somebody is occurrence at, not of the site or the user
  * account, so it lives in `localStorage` rather than in an option row. A front desk machine and a
  * laptop in the back office can want different answers, and neither of them wants the other's.
  *

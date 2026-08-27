@@ -324,9 +324,9 @@ final class BookingRepository {
 	 * calendar. `cancelled`/`rejected`/`expired` are excluded, and an expired-but-unreaped hold is
 	 * excluded too - correctness never depends on the sweeper having run.
 	 *
-	 * Appointment items only. An event sitting reaches the calendar once, through the window's
+	 * Appointment items only. An event occurrence reaches the calendar once, through the window's
 	 * occurrence list, which already carries its capacity and remaining seats - a booking block
-	 * per attendee would re-draw the same sitting as a stack on top of that. `occurrence_id` is
+	 * per attendee would re-draw the same occurrence as a stack on top of that. `occurrence_id` is
 	 * non-null exactly for event items, so one null check is the whole type test.
 	 *
 	 * @return list<array<string, mixed>> one row per appointment booking item

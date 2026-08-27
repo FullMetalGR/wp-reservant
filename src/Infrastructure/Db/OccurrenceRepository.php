@@ -337,7 +337,7 @@ final class OccurrenceRepository {
 	 * that same predicate - it never points at a date that has already begun.
 	 *
 	 * Cancelled occurrences are outside every figure here, `total` included. `cancel()` is a soft
-	 * UPDATE, so a called-off sitting sits in this table forever; a summary counts what still
+	 * UPDATE, so a called-off occurrence sits in this table forever; a summary counts what still
 	 * stands, and "0 upcoming of 24" must mean the same thing whether the season finished or was
 	 * called off. The detail page still lists cancelled rows - that is `forService()`, which
 	 * deliberately takes any status.

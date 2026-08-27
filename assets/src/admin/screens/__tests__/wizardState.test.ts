@@ -59,7 +59,7 @@ function withSlot(): WizardState {
 	return wizardReducer( state, { type: 'pick_start', start: START } );
 }
 
-/** A state mid-walk on the event branch: sitting chosen, two seats picked. */
+/** A state mid-walk on the event branch: occurrence chosen, two seats picked. */
 function withSeats(): WizardState {
 	let state = fresh();
 	state = wizardReducer( state, { type: 'update_segment', index: 0, patch: { serviceId: 5 }, services: CATALOG } );
@@ -69,7 +69,7 @@ function withSeats(): WizardState {
 }
 
 describe( 'wizardReducer - the staleness transitions', () => {
-	it( 'a new day kills both branches: the slot, the sitting, the seats, the places', () => {
+	it( 'a new day kills both branches: the slot, the occurrence, the seats, the places', () => {
 		const seated = wizardReducer( withSeats(), { type: 'set_places', value: '4' } );
 		const moved = wizardReducer( seated, { type: 'pick_date', date: '2026-09-04' } );
 		expect( moved.selectedStart ).toBeNull();
@@ -112,7 +112,7 @@ describe( 'wizardReducer - the staleness transitions', () => {
 		expect( state.segments[ 0 ]?.serviceId ).toBe( 1 );
 	} );
 
-	it( 'a new sitting clears the seats picked under the old one; the same sitting keeps them', () => {
+	it( 'a new occurrence clears the seats picked under the old one; the same occurrence keeps them', () => {
 		const state = withSeats();
 		expect( wizardReducer( state, { type: 'pick_occurrence', id: 40 } ) ).toBe( state );
 		const moved = wizardReducer( state, { type: 'pick_occurrence', id: 41 } );

@@ -470,8 +470,8 @@ function occurrenceDay( occurrence: Occurrence, timezone: string ): string {
 /**
  * The event mirror of `WhenStep`: the month grid left with every day that holds no active
  * occurrence disabled - an event's bookable days ARE its filed dates, there is nothing honest to
- * offer elsewhere - and the day's sittings right, each a slot-shaped button carrying its time
- * span and how many places remain. Choosing a sitting reveals the third element BELOW the panel,
+ * offer elsewhere - and the day's occurrences right, each a slot-shaped button carrying its time
+ * span and how many places remain. Choosing an occurrence reveals the third element BELOW the panel,
  * full width (the seat grid wants more columns than the times pane has): the seat picker on a
  * mapped event, a places count on an open one - rendered by the caller as `children`, because
  * which of the two it is depends on queries this component has no business running.
@@ -549,9 +549,9 @@ interface EventSeatLegProps {
 }
 
 /**
- * What a chosen sitting reveals below the occurrence panel: the seat grid on a mapped event
+ * What a chosen occurrence reveals below the occurrence panel: the seat grid on a mapped event
  * (loading and failure said in place), a places count on an open one. Rendered by the wizard
- * only once a sitting is chosen.
+ * only once an occurrence is chosen.
  */
 function EventSeatLeg( { mapped, chosenService, seatsQuery, pickedSeats, onToggleSeat, places, onPlaces }: EventSeatLegProps ) {
 	if ( ! mapped ) {
@@ -710,7 +710,7 @@ function submitManualBooking( answers: SubmitAnswers, deps: SubmitDeps ): void {
 
 /**
  * The strip's Date & time value: the day always answers (the site's today, or the prefill), and
- * the time joins it once the branch's own pick exists - a slot's start, or a sitting's - spelled
+ * the time joins it once the branch's own pick exists - a slot's start, or an occurrence's - spelled
  * space-glued the way the Bookings list's When column spells the same pair.
  */
 function whenStripValue(
@@ -729,7 +729,7 @@ function whenStripValue(
 }
 
 /**
- * The event booking said back before the final press: the sitting, the places (by seat name on a
+ * The event booking said back before the final press: the occurrence, the places (by seat name on a
  * mapped event), and the TOTAL - computed off the seats endpoint's server-resolved zone prices,
  * never a client re-derivation of the percent maths, so the number quoted on the phone is the
  * number the engine will charge under the lock.
@@ -951,7 +951,7 @@ const STEP_CUSTOMER = 2;
  * event booking by phone. The service pick leads (`SegmentsEditor`), because the service is what
  * gives availability its meaning, and it is also the fork: an appointment builds a chain and
  * walks `WhenStep` (month grid beside the day's open times, one answer); an event walks
- * `EventWhenStep` instead (the same panel shape over the event's filed sittings, with the seat
+ * `EventWhenStep` instead (the same panel shape over the event's filed occurrences, with the seat
  * grid or a places count below), and its summary quotes seat names and the server-priced total.
  * `WizardSteps` across the top is both the progress record and the way back - a done step is a
  * button to itself - while `Continue` is the only road forward, because every step gates the
