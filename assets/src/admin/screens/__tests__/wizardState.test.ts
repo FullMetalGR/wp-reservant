@@ -158,7 +158,8 @@ describe( 'the gate and the fork read one state', () => {
 		open = wizardReducer( open, { type: 'update_segment', index: 0, patch: { serviceId: 6 }, services: CATALOG } );
 		open = wizardReducer( open, { type: 'pick_occurrence', id: 50 } );
 		expect( whenStepComplete( wizardFork( CATALOG, open.segments ), open ) ).toBe( true );
-		expect( whenStepComplete( wizardFork( CATALOG, { ...open, places: '0' } ), { ...open, places: '0' } ) ).toBe( false );
+		const zeroPlaces = { ...open, places: '0' };
+		expect( whenStepComplete( wizardFork( CATALOG, zeroPlaces.segments ), zeroPlaces ) ).toBe( false );
 	} );
 
 	it( 'placesCount never goes below zero and never NaNs', () => {

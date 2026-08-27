@@ -608,24 +608,22 @@ interface WhenStepProps {
 	onSeatsText: ( raw: string ) => void;
 	onSlot: ( start: SlotStart ) => void;
 	onOccurrence: ( occurrence: OccurrenceOption ) => void;
-	/** The seat-picker leg, mapped events only: choosing a sitting reveals the grid IN this step. */
+	/** Whether the chosen event sells by seat - the event leg hides its places count then. */
 	seatMapped: boolean;
 	occurrence: OccurrenceOption | null;
-	seatsPending: boolean;
-	seatsError: Error | null;
-	seatsData: OccurrenceSeats | undefined;
-	basePriceMinor: number;
-	currency: string;
-	pickedSeats: number[];
-	onPickedSeats: ( picked: number[] ) => void;
-	onSeatsContinue: () => void;
+	/**
+	 * The seat leg a chosen sitting reveals, mapped events only - rendered by the FLOW, where the
+	 * seat selection lives, and handed down as a slot (the admin wizard's `EventWhenStep`
+	 * composition): the pick is half of this step's answer, so it renders here, but its state
+	 * was never this step's to hold.
+	 */
+	children?: React.ReactNode;
 }
 
 /**
  * The when step, branched on the RESPONSE union: feasible starts render a date strip plus the
  * chosen day's slots; occurrences render the event's fixed list - plus an open-seating places
- * count, OR, on a seat-mapped event, the seat picker that a chosen sitting reveals in place
- * (the pick is half of this step's answer, so it lives here, not on a step of its own).
+ * count, OR, on a seat-mapped event, the seat leg the flow slots in as `children`.
  * `remaining` stays advisory either way - the hold is the only authority.
  */
 function WhenStep( {
@@ -643,14 +641,7 @@ function WhenStep( {
 	onOccurrence,
 	seatMapped,
 	occurrence,
-	seatsPending,
-	seatsError,
-	seatsData,
-	basePriceMinor,
-	currency,
-	pickedSeats,
-	onPickedSeats,
-	onSeatsContinue,
+	children,
 }: WhenStepProps ): JSX.Element {
 	// The primary notice: the 409 sentence when there is one (always polite - a conflict is a
 	// normal outcome), else a DESTRUCTIVE query failure through noticeOf (polite for a 4xx, an
@@ -708,40 +699,28 @@ function WhenStep( {
 						onOccurrence={ onOccurrence }
 						seatMapped={ seatMapped }
 						occurrence={ occurrence }
-						seatsPending={ seatsPending }
-						seatsError={ seatsError }
-						seatsData={ seatsData }
-						basePriceMinor={ basePriceMinor }
-						currency={ currency }
-						pickedSeats={ pickedSeats }
-						onPickedSeats={ onPickedSeats }
-						onSeatsContinue={ onSeatsContinue }
-					/>
+					>
+						{ children }
+					</EventLeg>
 				) ) }
 		</>
 	);
 }
 
-type EventLegProps = Pick<
-	WhenStepProps,
-	| 'seatsText'
-	| 'onSeatsText'
-	| 'onOccurrence'
-	| 'seatMapped'
-	| 'occurrence'
-	| 'seatsPending'
-	| 'seatsError'
-	| 'seatsData'
-	| 'basePriceMinor'
-	| 'currency'
-	| 'pickedSeats'
-	| 'onPickedSeats'
-	| 'onSeatsContinue'
-> & { occurrences: OccurrenceOption[] };
+interface EventLegProps {
+	occurrences: OccurrenceOption[];
+	seatsText: string;
+	onSeatsText: ( raw: string ) => void;
+	onOccurrence: ( occurrence: OccurrenceOption ) => void;
+	seatMapped: boolean;
+	occurrence: OccurrenceOption | null;
+	/** The flow's seat leg slot - see `WhenStepProps['children']`. */
+	children?: React.ReactNode;
+}
 
 /**
  * The when step's event half: the sittings, and either an open-seating places count or - on a
- * seat-mapped event - the grid a chosen sitting reveals (`SeatGridLeg`). The chosen sitting
+ * seat-mapped event - the seat leg the flow slotted in below the list. The chosen sitting
  * stays `aria-pressed` only where the list remains on screen beside its grid.
  */
 function EventLeg( {
@@ -751,14 +730,7 @@ function EventLeg( {
 	onOccurrence,
 	seatMapped,
 	occurrence,
-	seatsPending,
-	seatsError,
-	seatsData,
-	basePriceMinor,
-	currency,
-	pickedSeats,
-	onPickedSeats,
-	onSeatsContinue,
+	children,
 }: EventLegProps ): JSX.Element {
 	const seatsId = useId();
 	return (
@@ -783,69 +755,42 @@ function EventLeg( {
 				onSelect={ onOccurrence }
 				selectedId={ seatMapped ? occurrence?.id ?? null : null }
 			/>
-			{ seatMapped && null !== occurrence && (
-				<SeatGridLeg
-					seatsPending={ seatsPending }
-					seatsError={ seatsError }
-					seatsData={ seatsData }
-					basePriceMinor={ basePriceMinor }
-					currency={ currency }
-					pickedSeats={ pickedSeats }
-					onPickedSeats={ onPickedSeats }
-					onSeatsContinue={ onSeatsContinue }
-				/>
-			) }
+			{ children }
 		</>
 	);
 }
 
-type SeatGridLegProps = Pick<
-	WhenStepProps,
-	| 'seatsPending'
-	| 'seatsError'
-	| 'seatsData'
-	| 'basePriceMinor'
-	| 'currency'
-	| 'pickedSeats'
-	| 'onPickedSeats'
-	| 'onSeatsContinue'
->;
-
-/** The revealed grid itself: loading and failure said in place, Continue barred until a seat is picked. */
-function SeatGridLeg( {
-	seatsPending,
-	seatsError,
-	seatsData,
-	basePriceMinor,
-	currency,
-	pickedSeats,
-	onPickedSeats,
-	onSeatsContinue,
-}: SeatGridLegProps ): JSX.Element {
+/**
+ * The revealed grid itself: loading and failure said in place, Continue barred until a seat is
+ * picked. The interface is the seat selection whole (`useSeatSelection`'s own return) plus the
+ * one continue - the leg renders in `Flow`, where that state lives, and rides into the when
+ * step as its `children` slot.
+ */
+function SeatGridLeg( { selection, onContinue }: { selection: SeatSelection; onContinue: () => void } ): JSX.Element {
 	return (
 		<>
-			{ seatsPending && (
+			{ selection.seatsPending && (
 				<p className="reservant-flow__status" role="status">
 					{ __( 'Loading the seat map...', 'reservant' ) }
 				</p>
 			) }
-			{ null !== seatsError && undefined === seatsData && (
-				<NoticeRegion classBase="reservant-flow" notice={ noticeOf( seatsError ) } />
+			{ null !== selection.seatsError && undefined === selection.seatsData && (
+				<NoticeRegion classBase="reservant-flow" notice={ noticeOf( selection.seatsError ) } />
 			) }
-			{ undefined !== seatsData && (
+			{ undefined !== selection.seatsData && (
 				<>
 					<SeatPicker
-						data={ seatsData }
-						basePriceMinor={ basePriceMinor }
-						currency={ currency }
-						picked={ pickedSeats }
-						onChange={ onPickedSeats }
+						data={ selection.seatsData }
+						basePriceMinor={ selection.basePriceMinor }
+						currency={ selection.currency }
+						picked={ selection.picked }
+						onChange={ selection.setPicked }
 					/>
 					<button
 						type="button"
 						className="reservant-flow__continue"
-						disabled={ 0 === pickedSeats.length }
-						onClick={ onSeatsContinue }
+						disabled={ 0 === selection.picked.length }
+						onClick={ onContinue }
 					>
 						{ __( 'Continue', 'reservant' ) }
 					</button>
@@ -1323,18 +1268,17 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 					onOccurrence={ ( picked ) => handlePick( null, picked ) }
 					seatMapped={ seatMapped }
 					occurrence={ occurrence }
-					seatsPending={ seatLeg.seatsPending }
-					seatsError={ seatLeg.seatsError }
-					seatsData={ seatLeg.seatsData }
-					basePriceMinor={ seatLeg.basePriceMinor }
-					currency={ seatLeg.currency }
-					pickedSeats={ seatLeg.picked }
-					onPickedSeats={ seatLeg.setPicked }
-					onSeatsContinue={ () => {
-						setDetailsNotice( null );
-						moveTo( 'details' );
-					} }
-				/>
+				>
+					{ seatMapped && null !== occurrence && (
+						<SeatGridLeg
+							selection={ seatLeg }
+							onContinue={ () => {
+								setDetailsNotice( null );
+								moveTo( 'details' );
+							} }
+						/>
+					) }
+				</WhenStep>
 			) }
 			{ 'details' === step && (
 				<>
