@@ -228,9 +228,12 @@ test( 'a visitor picks two seats on the grid, and a second visitor finds them ta
 	const customerName = `Seat Picker E2E ${ unique }`;
 	const customerEmail = `seatpick-e2e-${ unique }@example.com`;
 
-	// The fresh occurrence: 40 days out (inside the 60-day horizon), at a per-run unique minute so
-	// two quick local iterations cannot collide on the exact instant.
-	const start = new Date( Date.now() + 40 * 86400 * 1000 );
+	// The fresh occurrence: 7 days out - the widget only ever asks for the date strip's fourteen
+	// days from the site's today (`availabilityWindow`), so an occurrence must sit inside THAT
+	// window to be offered at all; the engine's 60-day horizon is not the binding constraint
+	// here. Day seven is far from both edges whatever timezone the site keeps. The minute is
+	// per-run unique so two quick local iterations cannot collide on the exact instant.
+	const start = new Date( Date.now() + 7 * 86400 * 1000 );
 	start.setUTCSeconds( 0, 0 );
 	start.setUTCMinutes( Number( String( unique ).slice( -2 ) ) % 60 );
 	const startUtc = start.toISOString().slice( 0, 19 ).replace( 'T', ' ' );
