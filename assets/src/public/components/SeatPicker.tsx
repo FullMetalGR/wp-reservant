@@ -17,11 +17,8 @@
  * 409 whose recovery refetches this grid.
  */
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { formatMoney } from '../../shared';
+import { formatMoney, seatPrice, toggleSeat } from '../../shared';
 import type { OccurrenceSeats } from '../api/types';
-
-/** The server's per-booking ceiling (`Rest\Admin\BookingsAdminController::MAX_SEATS`' public twin). */
-const MAX_SEATS = 20;
 
 interface SeatPickerProps {
 	data: OccurrenceSeats;
@@ -32,31 +29,11 @@ interface SeatPickerProps {
 	onChange: ( picked: number[] ) => void;
 }
 
-/** What one seat sells at on this occurrence: its zone's resolved price, or the base. */
-function seatPrice( data: OccurrenceSeats, basePriceMinor: number, seatId: number ): number {
-	const seat = data.seats.find( ( row ) => row.id === seatId );
-	if ( undefined === seat || null === seat.zone_id ) {
-		return basePriceMinor;
-	}
-	return data.zones.find( ( zone ) => zone.id === seat.zone_id )?.price_minor ?? basePriceMinor;
-}
-
 export function SeatPicker( { data, basePriceMinor, currency, picked, onChange }: SeatPickerProps ): JSX.Element {
 	const slotByZone = new Map( data.zones.map( ( zone ) => [ zone.id, zone.palette_slot ] ) );
 	const claimed = new Set( data.claimed );
 	const chosen = new Set( picked );
 	const total = picked.reduce( ( sum, id ) => sum + seatPrice( data, basePriceMinor, id ), 0 );
-
-	const toggle = ( seatId: number ): void => {
-		if ( chosen.has( seatId ) ) {
-			onChange( picked.filter( ( id ) => id !== seatId ) );
-			return;
-		}
-		if ( picked.length >= MAX_SEATS ) {
-			return;
-		}
-		onChange( [ ...picked, seatId ] );
-	};
 
 	return (
 		<div className="reservant-seat-picker">
@@ -87,7 +64,7 @@ export function SeatPicker( { data, basePriceMinor, currency, picked, onChange }
 								aria-label={ seat.label }
 								aria-pressed={ isPicked }
 								disabled={ taken }
-								onClick={ () => toggle( seat.id ) }
+								onClick={ () => onChange( toggleSeat( picked, seat.id ) ) }
 							>
 								{ seat.label }
 							</button>

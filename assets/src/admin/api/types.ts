@@ -3,6 +3,7 @@
  * controllers/repositories that produce them (Tasks 10-12) - field names, nullability and casts
  * mirror the PHP side exactly rather than being guessed from a sample payload.
  */
+import type { ZoneKind } from '../../shared/seating';
 
 export type BookingStatus =
 	| 'pending'
@@ -303,8 +304,8 @@ export interface OccurrencesResponse {
 	occurrences: Occurrence[];
 }
 
-/** A zone's one price modifier: a flat minor-unit amount, or a percent of the service's base. */
-export type ZoneKind = 'flat' | 'percent';
+/** A zone's one price modifier - the shared wire vocabulary (`shared/seating.ts`). */
+export type { ZoneKind } from '../../shared/seating';
 
 /**
  * `SeatMapRepository::zonesForMap()` - a named seat group with its colour (a slot into the fixed
@@ -358,32 +359,9 @@ export interface SeatMap {
 
 /**
  * `AvailabilityController::seats()` - GET /occurrences/{id}/seats, the one route both seat
- * pickers draw from. Zones arrive with their prices RESOLVED against this occurrence's service
- * (`surcharge_minor`, `price_minor`), so no client re-implements the percent maths; seats are the
- * wire shape ({row, col, label, zone_id}), and `claimed` lists the seat ids currently blocking.
+ * pickers draw from, so its whole shape lives in `shared/seating.ts` beside the rules over it.
  */
-export interface OccurrenceSeatsZone extends Omit< SeatMapZone, 'seat_map_id' > {
-	surcharge_minor: number;
-	price_minor: number;
-}
-
-export interface OccurrenceSeat {
-	id: number;
-	row: number;
-	col: number;
-	label: string;
-	zone_id: number | null;
-}
-
-export interface OccurrenceSeatsResponse {
-	occurrence_id: number;
-	seat_map_id: number;
-	capacity: number;
-	grid: SeatMapGrid;
-	zones: OccurrenceSeatsZone[];
-	seats: OccurrenceSeat[];
-	claimed: number[];
-}
+export type { OccurrenceSeats } from '../../shared/seating';
 
 /** `GET /admin/seat-maps` response envelope. */
 export interface SeatMapsResponse {

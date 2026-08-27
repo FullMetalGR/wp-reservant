@@ -92,6 +92,7 @@ import {
 	errorMessage,
 	parseUtc,
 	siteNow,
+	useClaimPrune,
 	utcToSite,
 	ymd,
 } from '../shared';
@@ -370,15 +371,9 @@ function useSeatSelection(
 	const query = useOccurrenceSeats( seatMapped && null !== occurrence ? occurrence.id : null );
 	const [ picked, setPicked ] = useState< number[] >( [] );
 
-	const claimedKey = JSON.stringify( query.data?.claimed ?? [] );
-	useEffect( () => {
-		const claimed = query.data?.claimed;
-		if ( undefined === claimed ) {
-			return;
-		}
-		setPicked( ( current ) => current.filter( ( id ) => ! claimed.includes( id ) ) );
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the claim list's content, not the array identity a refetch mints anew.
-	}, [ claimedKey ] );
+	useClaimPrune( query.data?.claimed, ( claimed ) =>
+		setPicked( ( current ) => current.filter( ( id ) => ! claimed.includes( id ) ) )
+	);
 
 	return {
 		service,

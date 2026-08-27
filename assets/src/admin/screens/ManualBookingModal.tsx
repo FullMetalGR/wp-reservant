@@ -20,16 +20,15 @@ import type {
 	AvailabilityStart,
 	ManualBookingSegment,
 	Occurrence,
-	OccurrenceSeatsResponse,
+	OccurrenceSeats,
 	Resource,
 	Service,
 } from '../api/types';
 import { useToasts, type ToastContextValue } from '../components/Toasts';
-import { SeatGrid, seatPrice } from '../components/SeatGrid';
+import { SeatGrid } from '../components/SeatGrid';
 import { staffFilterShown } from './bookings/filterRules';
 import { siteTime, timeRange } from './events/DatesList';
 import {
-	MAX_EVENT_SEATS,
 	placesCount,
 	usePruneClaimed,
 	useWizardState,
@@ -40,7 +39,16 @@ import {
 	type WizardFork,
 	type WizardState,
 } from './manualbooking/wizardState';
-import { ApiError, errorMessage, formatMoney, utcToSite, ymd } from '../../shared';
+import {
+	errorMessage,
+	formatMoney,
+	isSeatTaken,
+	MAX_SEATS_PER_BOOKING,
+	OCCURRENCE_SEATS_KEY,
+	seatPrice,
+	utcToSite,
+	ymd,
+} from '../../shared';
 
 /** `SelectControl`'s "unselected" placeholder - `0` is never a real service id. */
 const NO_SERVICE = '0';
@@ -532,7 +540,7 @@ function EventWhenStep( {
 interface EventSeatLegProps {
 	mapped: boolean;
 	chosenService: Service | undefined;
-	seatsQuery: UseQueryResult< OccurrenceSeatsResponse, Error >;
+	seatsQuery: UseQueryResult< OccurrenceSeats, Error >;
 	pickedSeats: number[];
 	/** One press on one seat - the wizard's state module applies the toggle-with-cap rule. */
 	onToggleSeat: ( seatId: number ) => void;
@@ -554,7 +562,7 @@ function EventSeatLeg( { mapped, chosenService, seatsQuery, pickedSeats, onToggl
 					__nextHasNoMarginBottom
 					type="number"
 					min={ 1 }
-					max={ MAX_EVENT_SEATS }
+					max={ MAX_SEATS_PER_BOOKING }
 					label={ __( 'Places', 'reservant' ) }
 					value={ places }
 					onChange={ onPlaces }
@@ -670,8 +678,8 @@ function submitManualBooking( answers: SubmitAnswers, deps: SubmitDeps ): void {
 				...done,
 				onError: ( error ) => {
 					deps.addToast( errorMessage( error ), 'error' );
-					if ( error instanceof ApiError && 'seat_taken' === error.message ) {
-						void deps.queryClient.invalidateQueries( { queryKey: [ 'occurrence-seats', occurrenceId ] } );
+					if ( isSeatTaken( error ) ) {
+						void deps.queryClient.invalidateQueries( { queryKey: [ OCCURRENCE_SEATS_KEY, occurrenceId ] } );
 					}
 				},
 			}
@@ -737,7 +745,7 @@ function EventSummary( {
 	service: Service;
 	occurrence: Occurrence;
 	timezone: string;
-	seatsData: OccurrenceSeatsResponse | undefined;
+	seatsData: OccurrenceSeats | undefined;
 	pickedSeats: number[];
 	places: number;
 } ) {
@@ -1086,7 +1094,7 @@ interface Wizard {
 	chosenOccurrence: Occurrence | undefined;
 	availabilityQuery: UseQueryResult< AvailabilityResponse, Error >;
 	occurrences: Occurrence[];
-	seatsQuery: UseQueryResult< OccurrenceSeatsResponse, Error >;
+	seatsQuery: UseQueryResult< OccurrenceSeats, Error >;
 }
 
 /**

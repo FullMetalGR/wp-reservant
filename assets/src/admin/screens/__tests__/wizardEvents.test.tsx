@@ -3,7 +3,7 @@ import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { apiFetch } from '../../api/client';
-import type { OccurrenceSeatsResponse, Service } from '../../api/types';
+import type { OccurrenceSeats, Service } from '../../api/types';
 import { ToastProvider } from '../../components/Toasts';
 import { stubAdminBoot } from '../../testing/stubAdminBoot';
 import { ManualBookingModal } from '../ManualBookingModal';
@@ -64,7 +64,7 @@ function serviceFixture( overrides: Partial< Service > = {} ): Service {
 }
 
 /** The demo hall on one occurrence: three seats in a row, A1 zoned VIP (+20% on 20.00), A3 already claimed. */
-function seatsResponse(): OccurrenceSeatsResponse {
+function seatsResponse(): OccurrenceSeats {
 	return {
 		occurrence_id: 40,
 		seat_map_id: 9,

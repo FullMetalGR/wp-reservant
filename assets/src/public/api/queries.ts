@@ -6,7 +6,7 @@ import {
 	type UseMutationResult,
 	type UseQueryResult,
 } from '@tanstack/react-query';
-import { ApiError } from '../../shared';
+import { ApiError, OCCURRENCE_SEATS_KEY } from '../../shared';
 import {
 	cancelBooking,
 	confirmBooking,
@@ -72,7 +72,7 @@ export function useAvailability( items: ChainItem[], from: string, to: string ):
  */
 export function useOccurrenceSeats( occurrenceId: number | null ): UseQueryResult< OccurrenceSeats, Error > {
 	return useQuery( {
-		queryKey: [ 'occurrence-seats', occurrenceId ],
+		queryKey: [ OCCURRENCE_SEATS_KEY, occurrenceId ],
 		queryFn: () => fetchOccurrenceSeats( occurrenceId ?? 0 ),
 		enabled: null !== occurrenceId,
 		staleTime: 0,
@@ -95,7 +95,7 @@ function invalidateAvailabilityOnConflict( queryClient: QueryClient, error: Erro
 		// The seat grid is the same kind of rendered offer: a `seat_taken` (or any seat-race
 		// conflict) means the room on screen is stale, and the redraw is what marks the lost
 		// seats claimed and prunes them from the visitor's picks.
-		void queryClient.invalidateQueries( { queryKey: [ 'occurrence-seats' ] } );
+		void queryClient.invalidateQueries( { queryKey: [ OCCURRENCE_SEATS_KEY ] } );
 	}
 }
 

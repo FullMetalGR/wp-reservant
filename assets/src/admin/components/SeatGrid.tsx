@@ -1,25 +1,16 @@
 import type { CSSProperties } from 'react';
 import { __ } from '@wordpress/i18n';
-import type { OccurrenceSeatsResponse } from '../api/types';
+import type { OccurrenceSeats } from '../api/types';
 import { formatMoney } from '../../shared';
 
 export interface SeatGridProps {
 	/** `GET /occurrences/{id}/seats` verbatim - zones arrive price-resolved, claims listed. */
-	data: OccurrenceSeatsResponse;
+	data: OccurrenceSeats;
 	/** The service's own base price - what an unzoned seat sells at; the response resolves zones only. */
 	basePriceMinor: number;
 	currency: string;
 	picked: number[];
 	onToggle: ( seatId: number ) => void;
-}
-
-/** What one seat sells at on this occurrence: its zone's resolved price, or the base. */
-export function seatPrice( data: OccurrenceSeatsResponse, basePriceMinor: number, seatId: number ): number {
-	const seat = data.seats.find( ( row ) => row.id === seatId );
-	if ( undefined === seat || null === seat.zone_id ) {
-		return basePriceMinor;
-	}
-	return data.zones.find( ( zone ) => zone.id === seat.zone_id )?.price_minor ?? basePriceMinor;
 }
 
 /**

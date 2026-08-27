@@ -55,42 +55,11 @@ export interface PublicService {
 }
 
 /**
- * `GET /occurrences/{id}/seats` (`AvailabilityController::seats()`) - the picker's one read.
- * Zones arrive with their prices RESOLVED against this occurrence's service (`surcharge_minor`,
- * `price_minor`), so the widget never re-implements the percent maths; an unzoned seat sells at
- * the service's own `price_minor` off the catalog. `claimed` lists the seat ids currently
- * blocking; `palette_slot` indexes the eight `--reservant-zone-*` colours.
+ * `GET /occurrences/{id}/seats` (`AvailabilityController::seats()`) - the picker's one read,
+ * shared with the admin wizard's picker, so its whole shape lives in `shared/seating.ts` beside
+ * the rules over it. An unzoned seat sells at the service's own `price_minor` off the catalog.
  */
-export interface OccurrenceSeatsZone {
-	id: number;
-	name: string;
-	palette_slot: number;
-	kind: 'flat' | 'percent';
-	amount: number;
-	surcharge_minor: number;
-	price_minor: number;
-}
-
-export interface OccurrenceSeat {
-	id: number;
-	row: number;
-	col: number;
-	label: string;
-	zone_id: number | null;
-}
-
-export interface OccurrenceSeats {
-	occurrence_id: number;
-	seat_map_id: number;
-	capacity: number;
-	grid: {
-		rows: number;
-		cols: number;
-	};
-	zones: OccurrenceSeatsZone[];
-	seats: OccurrenceSeat[];
-	claimed: number[];
-}
+export type { OccurrenceSeats } from '../../shared/seating';
 
 /**
  * One chain segment as the wire wants it - `GET /availability`'s `items` JSON and `POST /holds`'

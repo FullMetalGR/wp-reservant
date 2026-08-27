@@ -14,14 +14,12 @@ import type { AvailabilityStart, Service } from '../../api/types';
 import { siteToday } from '../../calendar/navigation';
 import type { ToastContextValue } from '../../components/Toasts';
 import { __ } from '@wordpress/i18n';
+import { toggleSeat, useClaimPrune } from '../../../shared';
 
 export interface SegmentState {
 	serviceId: number;
 	resourceId: number | undefined;
 }
-
-/** The server's own per-booking ceiling (`BookingsAdminController::MAX_SEATS`), enforced at the picker too. */
-export const MAX_EVENT_SEATS = 20;
 
 export interface WizardCustomer {
 	name: string;
@@ -123,14 +121,6 @@ function segmentsAfterUpdate(
 		}
 	}
 	return next;
-}
-
-/** A pick toggled against the cap: off if present, on if the ceiling allows, unchanged otherwise. */
-function toggleSeat( current: number[], seatId: number ): number[] {
-	if ( current.includes( seatId ) ) {
-		return current.filter( ( id ) => id !== seatId );
-	}
-	return current.length >= MAX_EVENT_SEATS ? current : [ ...current, seatId ];
 }
 
 /**
@@ -278,9 +268,11 @@ export function useWizardState( args: InitialWizardArgs & { services: Service[] 
 
 /**
  * A refetched grid may report seats claimed since they were picked (another phone, the widget, a
- * lost `seat_taken` race) - prune them rather than submit a doomed pick, and say so. Lives apart
- * from `useWizardState` because the claims arrive on the seats query, which itself reads the
- * wizard's chosen sitting: the modal wires the two together.
+ * lost `seat_taken` race) - prune them rather than submit a doomed pick, and say so. The
+ * content-keyed watch is the shared `useClaimPrune`; the toast is this wizard's own addition
+ * (the widget prunes silently - its claimed seats render struck out instead). Lives apart from
+ * `useWizardState` because the claims arrive on the seats query, which itself reads the wizard's
+ * chosen sitting: the modal wires the two together.
  */
 export function usePruneClaimed(
 	claimed: number[] | undefined,
@@ -290,16 +282,10 @@ export function usePruneClaimed(
 ): void {
 	const pickedRef = useRef( picked );
 	pickedRef.current = picked;
-	// Keyed by the claim list's CONTENT, not the array identity a refetch mints anew.
-	const claimedKey = JSON.stringify( claimed ?? [] );
-	useEffect( () => {
-		if ( undefined === claimed ) {
-			return;
-		}
-		if ( pickedRef.current.some( ( id ) => claimed.includes( id ) ) ) {
+	useClaimPrune( claimed, ( taken ) => {
+		if ( pickedRef.current.some( ( id ) => taken.includes( id ) ) ) {
 			addToast( __( 'A picked seat was just taken by someone else - pick another.', 'reservant' ), 'error' );
 		}
-		prune( claimed );
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- see claimedKey above.
-	}, [ claimedKey ] );
+		prune( taken );
+	} );
 }

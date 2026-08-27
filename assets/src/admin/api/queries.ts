@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { addDays, format, parseISO } from 'date-fns';
 import { bootConfig } from '../boot';
+import { OCCURRENCE_SEATS_KEY } from '../../shared';
 import { apiFetch } from './client';
 import type {
 	AvailabilityException,
@@ -22,7 +23,7 @@ import type {
 	ManualBookingRequest,
 	ManualBookingSegment,
 	Occurrence,
-	OccurrenceSeatsResponse,
+	OccurrenceSeats,
 	OccurrencesResponse,
 	Resource,
 	ResourcesResponse,
@@ -155,10 +156,10 @@ export function useOccurrences( serviceId: number ): UseQueryResult< Occurrence[
  * price-resolved server-side. Enabled only once an occurrence is chosen, and never cached as
  * fresh: `claimed` is live contention, and a stale grid sells a seat the next click will 409.
  */
-export function useOccurrenceSeats( occurrenceId: number | null ): UseQueryResult< OccurrenceSeatsResponse, Error > {
+export function useOccurrenceSeats( occurrenceId: number | null ): UseQueryResult< OccurrenceSeats, Error > {
 	return useQuery( {
-		queryKey: [ 'occurrence-seats', occurrenceId ],
-		queryFn: () => apiFetch< OccurrenceSeatsResponse >( `/occurrences/${ occurrenceId }/seats` ),
+		queryKey: [ OCCURRENCE_SEATS_KEY, occurrenceId ],
+		queryFn: () => apiFetch< OccurrenceSeats >( `/occurrences/${ occurrenceId }/seats` ),
 		enabled: null !== occurrenceId,
 		staleTime: 0,
 	} );
