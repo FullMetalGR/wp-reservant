@@ -11,7 +11,8 @@ export interface RuleRow {
 }
 
 let nextRuleKey = 0;
-function newRuleKey(): string {
+/** Exported for `settings/OpeningHoursSection`, which edits the same row shape through the same editor. */
+export function newRuleKey(): string {
 	nextRuleKey += 1;
 	return `rule-${ nextRuleKey }`;
 }
@@ -37,57 +38,7 @@ function formFromResource( resource: Resource ): StaffFormState {
 	return { name: resource.name, email: resource.email ?? '', status: resource.status };
 }
 
-/**
- * What the drawer opened with (or last saved) - the reference the discard prompt compares against
- * before letting a dismissal throw the editor away. The two collections are held in CANONICAL
- * string form: `serviceIds` sorted (a checkbox unticked and re-ticked lands the id back at the end
- * of the array, and prompting over pure reordering would teach the admin the prompt cries wolf),
- * and `rules` sorted the same way for the same reason, with the client-only row keys excluded -
- * they exist for React, not for the record.
- */
-interface StaffBaseline {
-	form: StaffFormState;
-	wpUserId: number | null;
-	serviceIds: string;
-	rules: string;
-}
-
-function canonicalServiceIds( serviceIds: number[] ): string {
-	return [ ...serviceIds ].sort( ( a, b ) => a - b ).join( ',' );
-}
-
-function canonicalRules( rules: RuleRow[] ): string {
-	// Weekday is a single digit (1-7), so sorting the formatted strings sorts by weekday then
-	// times without a comparator of its own.
-	return rules
-		.map( ( rule ) => `${ rule.weekday } ${ rule.start_time }-${ rule.end_time }` )
-		.sort()
-		.join( '|' );
-}
-
-function staffBaseline( form: StaffFormState, wpUserId: number | null, serviceIds: number[], rules: RuleRow[] ): StaffBaseline {
-	return { form, wpUserId, serviceIds: canonicalServiceIds( serviceIds ), rules: canonicalRules( rules ) };
-}
-
-/** Field-by-field like `ServicesScreen`'s `isDirty` - every compared value is a string, boolean or null, so `!==` is exact. */
-function isStaffDirty(
-	form: StaffFormState,
-	wpUserId: number | null,
-	serviceIds: number[],
-	rules: RuleRow[],
-	baseline: StaffBaseline
-): boolean {
-	return (
-		form.name !== baseline.form.name ||
-		form.email !== baseline.form.email ||
-		form.status !== baseline.form.status ||
-		wpUserId !== baseline.wpUserId ||
-		canonicalServiceIds( serviceIds ) !== baseline.serviceIds ||
-		canonicalRules( rules ) !== baseline.rules
-	);
-}
-
-/** What `useStaffForm()` hands the screen and the drawer: the form quartet, its mutators, and the dirty check. */
+/** What `useStaffForm()` hands the member's page: the form quartet and its mutators. */
 export interface StaffFormEditor {
 	form: StaffFormState;
 	patchForm: ( patch: Partial< StaffFormState > ) => void;
@@ -101,32 +52,30 @@ export interface StaffFormEditor {
 	changeRule: ( key: string, patch: Partial< Pick< RuleRow, 'start_time' | 'end_time' > > ) => void;
 	seedFrom: ( resource: Resource ) => void;
 	reset: () => void;
-	isDirty: () => boolean;
 	savePayload: ( selectedId: number | null ) => ResourceSaveInput;
 }
 
 /**
- * The staff editor's form state (identity fields, linked WP user, service links, weekly rules) and
- * the baseline it is compared against. Seeding happens ONLY through an explicit `seedFrom()` or
- * `reset()` call (a row click, a save's own `onSuccess`, or "New staff member") - never through an
- * effect keyed on fetched data, so a background refetch can never overwrite unsaved local edits
- * (rules mid-build, a service just ticked) underneath an open form.
+ * The staff editor's form state (identity fields, linked WP user, service links, weekly rules).
+ * `initial` seeds the FIRST render - the detail page mounts with its resource already resolved,
+ * and an effect-seeded form would flash blank for a frame. After that, seeding happens ONLY
+ * through an explicit `seedFrom()` or `reset()` call (a save's own `onSuccess`) - never through
+ * an effect keyed on fetched data, so a background refetch can never overwrite unsaved local
+ * edits (rules mid-build, a service just ticked) underneath an open form.
  */
-export function useStaffForm(): StaffFormEditor {
-	const [ form, setForm ] = useState< StaffFormState >( blankStaffForm() );
-	const [ wpUserId, setWpUserId ] = useState< number | null >( null );
-	const [ serviceIds, setServiceIds ] = useState< number[] >( [] );
-	const [ rules, setRules ] = useState< RuleRow[] >( [] );
-	const [ baseline, setBaseline ] = useState< StaffBaseline >( staffBaseline( blankStaffForm(), null, [], [] ) );
+export function useStaffForm( initial: Resource | null = null ): StaffFormEditor {
+	const [ form, setForm ] = useState< StaffFormState >( () =>
+		null === initial ? blankStaffForm() : formFromResource( initial )
+	);
+	const [ wpUserId, setWpUserId ] = useState< number | null >( null === initial ? null : initial.wp_user_id );
+	const [ serviceIds, setServiceIds ] = useState< number[] >( null === initial ? [] : initial.service_ids );
+	const [ rules, setRules ] = useState< RuleRow[] >( () => rulesFromResource( initial ) );
 
 	function seedFrom( resource: Resource ): void {
-		const nextForm = formFromResource( resource );
-		const nextRules = rulesFromResource( resource );
-		setForm( nextForm );
+		setForm( formFromResource( resource ) );
 		setWpUserId( resource.wp_user_id );
 		setServiceIds( resource.service_ids );
-		setRules( nextRules );
-		setBaseline( staffBaseline( nextForm, resource.wp_user_id, resource.service_ids, nextRules ) );
+		setRules( rulesFromResource( resource ) );
 	}
 
 	function reset(): void {
@@ -134,7 +83,6 @@ export function useStaffForm(): StaffFormEditor {
 		setWpUserId( null );
 		setServiceIds( [] );
 		setRules( [] );
-		setBaseline( staffBaseline( blankStaffForm(), null, [], [] ) );
 	}
 
 	function patchForm( patch: Partial< StaffFormState > ): void {
@@ -155,10 +103,6 @@ export function useStaffForm(): StaffFormEditor {
 
 	function changeRule( key: string, patch: Partial< Pick< RuleRow, 'start_time' | 'end_time' > > ): void {
 		setRules( ( current ) => current.map( ( rule ) => ( rule.key === key ? { ...rule, ...patch } : rule ) ) );
-	}
-
-	function isDirty(): boolean {
-		return isStaffDirty( form, wpUserId, serviceIds, rules, baseline );
 	}
 
 	function savePayload( selectedId: number | null ): ResourceSaveInput {
@@ -186,7 +130,6 @@ export function useStaffForm(): StaffFormEditor {
 		changeRule,
 		seedFrom,
 		reset,
-		isDirty,
 		savePayload,
 	};
 }

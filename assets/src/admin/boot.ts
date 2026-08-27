@@ -1,4 +1,5 @@
 import type { LicenseStatus } from './api/types';
+import type { FeatureSlug } from './entitlements';
 import { convertPhpFormat } from '../shared';
 
 /**
@@ -86,6 +87,14 @@ export interface BootConfig {
    * answer falls back to `GET /admin/license`; a screen that does not, ignores it.
    */
   license: LicenseStatus | null;
+  /**
+   * The feature slugs this site's licence entitles it to - `Admin\AdminPage::config()` hands over
+   * `Licensing\SiteEntitlements::current()`'s answer, overrides already applied. Distinct from
+   * licence STATE on purpose: `license` above says whether configuration writes
+   * are frozen, this says which features exist here at all. Screens read it through `entitled()`
+   * (`entitlements.ts`), never raw, so the missing-field fallback lives in exactly one place.
+   */
+  entitlements: FeatureSlug[];
   /** The rail, in order, already filtered to what this user may open. */
   screens: NavEntry[];
   /** `admin.php`, absolute. The one URL the SPA needs to build a route it can push. */

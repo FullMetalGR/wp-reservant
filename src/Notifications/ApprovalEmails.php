@@ -10,8 +10,8 @@ use Reservant\Infrastructure\Db\BookingRepository;
 use Reservant\Infrastructure\Db\ResourceRepository;
 
 /**
- * The approval-flow email set (AGENTS.md "Approval holds": "Owner emails carry one-click signed
- * approve/reject links so the decision never requires a wp-admin login").
+ * The approval-flow email set. Owner emails carry one-click signed
+ * approve/reject links so the decision never requires a wp-admin login.
  *
  * Five keys, one per hook this class listens on: `approval_request` (`reservant/booking/held`,
  * only when the snapshot requires approval) and `approval_nag` (`reservant/approval/nag`, the
@@ -82,8 +82,8 @@ final class ApprovalEmails {
 	 * as the second argument (the snapshot carries columns; the URL is the provider's answer).
 	 *
 	 * The deadline in the body is the snapshot's own `hold_expires_at` - the payment window
-	 * `ApproveBooking` just wrote - because a link that quietly outlives its hold is the trap
-	 * AGENTS.md section 6 warns about: the TTL is the authority, and a guest paying after it has
+	 * `ApproveBooking` just wrote - because a link that quietly outlives its hold is a trap:
+	 * the TTL is the authority, and a guest paying after it has
 	 * lapsed is refused the slot. Telling them the deadline is the honest half of enforcing it.
 	 */
 	public static function onPaymentDue( BookingSnapshot $snapshot, string $paymentUrl ): void {
@@ -99,7 +99,7 @@ final class ApprovalEmails {
 		);
 	}
 
-	/** `reservant/booking/rejected` - the reason rides along verbatim (AGENTS.md "Approval queue"). */
+	/** `reservant/booking/rejected` - the reason rides along verbatim. */
 	public static function onRejected( BookingSnapshot $snapshot ): void {
 		Mailer::send(
 			'booking_rejected',
@@ -179,8 +179,8 @@ final class ApprovalEmails {
 	}
 
 	/**
-	 * The assigned staff member's email, falling back to the site admin - AGENTS.md "Approval
-	 * decisions are made by admins or by the staff member assigned to the booking." An event
+	 * The assigned staff member's email, falling back to the site admin - approval decisions are
+	 * made by admins or by the staff member assigned to the booking. An event
 	 * booking's item carries no `resource_id` (it books an occurrence, not a staff member), which
 	 * falls back here exactly like a deactivated/unassigned appointment resource would.
 	 */

@@ -70,6 +70,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 4500,
 		currency: 'EUR',
 		requires_approval: false,
+		seat_mapped: false,
 		resources: [ { id: 7, name: 'Alex' } ],
 	},
 	{
@@ -81,6 +82,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 6000,
 		currency: 'EUR',
 		requires_approval: false,
+		seat_mapped: false,
 		resources: [ { id: 8, name: 'Sam' } ],
 	},
 	{
@@ -92,6 +94,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 5000,
 		currency: 'JPY',
 		requires_approval: true,
+		seat_mapped: false,
 		resources: [],
 	},
 ];
@@ -225,13 +228,15 @@ function badRequestResponse( detail: string ): Response {
 
 interface RouteHandlers {
 	/** Returns an availability body, or a full mock Response for a non-200 answer. */
-	availability?: () => unknown;
+	availability?: ( url: string ) => unknown;
 	services?: () => Response;
 	hold?: ( body: HoldInput ) => Response | Promise< Response >;
 	confirm?: () => Response;
 	release?: () => Response;
 	/** `GET /bookings/{uuid}` - the manage-token re-read the refusal recovery performs. */
 	booking?: () => Response | Promise< Response >;
+	/** `GET /occurrences/{id}/seats` - the seat picker's grid for a mapped event. */
+	seats?: () => unknown;
 }
 
 type FetchCall = [ unknown, RequestInit | undefined ];
@@ -251,8 +256,11 @@ function answerRead( handlers: RouteHandlers, url: string ): Response | Promise<
 		return handlers.services ? handlers.services() : jsonResponse( SERVICES );
 	}
 	if ( url.includes( '/availability' ) && handlers.availability ) {
-		const answer = handlers.availability();
+		const answer = handlers.availability( url );
 		return isMockResponse( answer ) ? answer : jsonResponse( answer );
+	}
+	if ( url.includes( '/seats' ) && handlers.seats ) {
+		return jsonResponse( handlers.seats() );
 	}
 	if ( url.includes( '/bookings/' ) && handlers.booking ) {
 		return handlers.booking();
@@ -713,6 +721,150 @@ describe( 'BookingFlow', () => {
 
 		fireEvent.click( screen.getByRole( 'button', { name: 'Confirm booking' } ) );
 		expect( await screen.findByText( 'Your booking is confirmed.' ) ).toBeInTheDocument();
+		await act( async () => {} );
+	} );
+
+	it( 'books a seat-mapped event through the seat picker, seats stated by id', async () => {
+		// The mapped twin of the walk above: the catalog flags the event `seat_mapped`, so the
+		// places count never renders - choosing a sitting stays on the when step and reveals the
+		// grid, whose own Continue is the road forward once at least one seat is picked.
+		const mappedCatalog = SERVICES.map( ( service ) =>
+			9 === service.id ? { ...service, seat_mapped: true } : service
+		);
+		const fetchMock = installFetch( {
+			services: () => jsonResponse( mappedCatalog ),
+			availability: () => EVENT_AVAILABILITY,
+			seats: () => ( {
+				occurrence_id: 21,
+				seat_map_id: 4,
+				capacity: 3,
+				grid: { rows: 1, cols: 3 },
+				zones: [ { id: 71, name: 'Front', palette_slot: 0, kind: 'flat', amount: 1000, surcharge_minor: 1000, price_minor: 6000 } ],
+				seats: [
+					{ id: 101, row: 0, col: 0, label: 'A1', zone_id: 71 },
+					{ id: 102, row: 0, col: 1, label: 'A2', zone_id: null },
+					{ id: 103, row: 0, col: 2, label: 'A3', zone_id: null },
+				],
+				claimed: [ 103 ],
+			} ),
+			hold: ( body ) =>
+				jsonResponse(
+					heldBooking( {
+						total_minor: 11000,
+						currency: 'JPY',
+						items: ( body.event?.seat_ids ?? [] ).map( ( seatId, index ) => ( {
+							id: index + 1,
+							sort: index,
+							service_id: 9,
+							resource_id: null,
+							occurrence_id: 21,
+							start_utc: '2026-06-05 07:00:00',
+							end_utc: '2026-06-05 09:00:00',
+							block_start_utc: '2026-06-05 07:00:00',
+							block_end_utc: '2026-06-05 09:00:00',
+							processing_ends_utc: null,
+							seats: 1,
+							seat_claim: seatId,
+							// What PresentsBookings::withSeatNames() resolves server-side.
+							seat_label: 101 === seatId ? 'A1' : 'A2',
+							price_minor: 101 === seatId ? 6000 : 5000,
+						} ) ),
+					} ),
+					201
+				),
+			confirm: () => jsonResponse( confirmedBooking() ),
+		} );
+		renderFlow( { serviceId: null, resourceId: null } );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: /^Wine seminar/ } ) );
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Continue' } ) );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: /places left/ } ) );
+
+		// The grid replaces the count: no places input anywhere, the claimed seat is inert, and
+		// Continue stays barred until a seat is picked.
+		const seatA3 = await screen.findByRole( 'button', { name: 'A3' } );
+		expect( seatA3 ).toBeDisabled();
+		expect( screen.queryByLabelText( 'Number of places' ) ).not.toBeInTheDocument();
+		const seatsContinue = screen.getByRole( 'button', { name: 'Continue' } );
+		expect( seatsContinue ).toBeDisabled();
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'A1' } ) );
+		fireEvent.click( screen.getByRole( 'button', { name: 'A2' } ) );
+		fireEvent.click( seatsContinue );
+
+		await submitDetails();
+		await screen.findByRole( 'button', { name: 'Confirm booking' } );
+
+		expect( bodyOf( callsTo( fetchMock, '/holds', 'POST' )[ 0 ] ) ).toEqual( {
+			customer: { name: 'Ada', email: 'ada@example.com' },
+			event: { occurrence_id: 21, seats: 2, seat_ids: [ 101, 102 ] },
+		} );
+
+		// The review names the seats off the server-resolved labels, one line per claim.
+		expect( screen.getByText( 'Seat A1' ) ).toBeInTheDocument();
+		expect( screen.getByText( 'Seat A2' ) ).toBeInTheDocument();
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Confirm booking' } ) );
+		expect( await screen.findByText( 'Your booking is confirmed.' ) ).toBeInTheDocument();
+		await act( async () => {} );
+	} );
+
+	it( 'a seat race keeps the sitting, clears the dead picks, and redraws the grid', async () => {
+		const mappedCatalog = SERVICES.map( ( service ) =>
+			9 === service.id ? { ...service, seat_mapped: true } : service
+		);
+		let claimed = [ 103 ];
+		const fetchMock = installFetch( {
+			services: () => jsonResponse( mappedCatalog ),
+			availability: () => EVENT_AVAILABILITY,
+			seats: () => ( {
+				occurrence_id: 21,
+				seat_map_id: 4,
+				capacity: 3,
+				grid: { rows: 1, cols: 3 },
+				zones: [],
+				seats: [
+					{ id: 101, row: 0, col: 0, label: 'A1', zone_id: null },
+					{ id: 102, row: 0, col: 1, label: 'A2', zone_id: null },
+					{ id: 103, row: 0, col: 2, label: 'A3', zone_id: null },
+				],
+				claimed,
+			} ),
+			hold: () => {
+				// The race: by the time the hold lands, A1 went to somebody else - and the
+				// grid's next read must say so. The engine's real envelope, `seat_taken` reason.
+				claimed = [ 101, 103 ];
+				return jsonResponse(
+					{
+						code: 'reservant_conflict',
+						message: 'seat_taken',
+						data: {
+							status: 409,
+							detail: 'That seat was just taken.',
+						},
+					},
+					409
+				);
+			},
+		} );
+		renderFlow( { serviceId: null, resourceId: null } );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: /^Wine seminar/ } ) );
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Continue' } ) );
+		fireEvent.click( await screen.findByRole( 'button', { name: /places left/ } ) );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'A1' } ) );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Continue' } ) );
+		await submitDetails();
+
+		// Back on the when step with the server's own sentence; the sitting SURVIVES (the seat
+		// grid is still up), the 409 invalidation refetched it, and the lost seat now renders
+		// claimed with the pick pruned - so Continue is barred again.
+		expect( await screen.findByText( 'That seat was just taken.' ) ).toBeInTheDocument();
+		await waitFor( () => expect( screen.getByRole( 'button', { name: 'A1' } ) ).toBeDisabled() );
+		expect( callsTo( fetchMock, '/seats' ).length ).toBeGreaterThanOrEqual( 2 );
+		expect( screen.getByRole( 'button', { name: 'Continue' } ) ).toBeDisabled();
 		await act( async () => {} );
 	} );
 
@@ -1186,6 +1338,76 @@ describe( 'BookingFlow', () => {
 		const [ url ] = callsTo( fetchMock, '/availability' )[ 0 ] ?? [];
 		const items = new URLSearchParams( String( url ).split( '?' )[ 1 ] ).get( 'items' );
 		expect( JSON.parse( String( items ) ) ).toEqual( [ { service_id: 3, resource_id: 7 } ] );
+	} );
+
+	it( 'falls back to the service step when the preselected service is not in the catalog', async () => {
+		// The dead end: a page carries [reservant_booking service=42] and 42 has left
+		// the catalog - deactivated, deleted, or its module lapsed; the widget cannot tell and
+		// does not need to. Before the fix the mount skipped straight past the service step,
+		// prevOf() gave no Back, and GET /availability answered 404 with a sentence about a
+		// booking nobody had made. The ruling: an id the catalog does not list is no
+		// preselection at all, so the visitor gets the picker and whatever the site still sells.
+		installFetch( {
+			availability: () =>
+				refusalResponse( 'not_found', 404, 'That booking is no longer available.' ),
+		} );
+		renderFlow( { serviceId: 42, resourceId: null } );
+
+		// The picker renders the living catalog...
+		expect( await screen.findByRole( 'button', { name: /^Haircut/ } ) ).toBeInTheDocument();
+		await act( async () => {} );
+		// ...the dead mount's 404 sentence never reaches the visitor...
+		expect(
+			screen.queryByText( 'That booking is no longer available.' )
+		).not.toBeInTheDocument();
+		// ...and the fallback was the catalog answer's doing, not the visitor's, so it stole
+		// no focus (the staff-step auto-skip precedent).
+		expect( document.body ).toHaveFocus();
+	} );
+
+	it( 'falls back the same way when the dead service arrives with a preselected staff', async () => {
+		// [reservant_booking service=42 staff=7] mounts straight onto the when step, never
+		// entering the staff step - so the fallback must hang on the catalog answer itself,
+		// not on any one step's rendering. The 404 notice may flash while the catalog is in
+		// flight; once it answers, the picker stands and the notice is gone.
+		installFetch( {
+			availability: () =>
+				refusalResponse( 'not_found', 404, 'That booking is no longer available.' ),
+		} );
+		renderFlow( { serviceId: 42, resourceId: 7 } );
+
+		expect( await screen.findByRole( 'button', { name: /^Haircut/ } ) ).toBeInTheDocument();
+		await act( async () => {} );
+		expect(
+			screen.queryByText( 'That booking is no longer available.' )
+		).not.toBeInTheDocument();
+	} );
+
+	it( 'treats a voided preselection as none at all: the re-picked journey has its Back', async () => {
+		// The other half of the same 1.1 ruling. Falling back to the picker is not enough if
+		// the flow goes on believing service 42 was preselected: prevOf() hides Back for any
+		// preselected mount, so the visitor who re-picked would advance into a journey they
+		// cannot step out of. Once voided, the mount must behave exactly like one that never
+		// named a service - picker, forward path, and Back all included.
+		installFetch( {
+			availability: ( url ) =>
+				url.includes( '42' )
+					? refusalResponse( 'not_found', 404, 'That booking is no longer available.' )
+					: EVENT_AVAILABILITY,
+		} );
+		renderFlow( { serviceId: 42, resourceId: null } );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: /^Wine seminar/ } ) );
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Continue' } ) );
+
+		// The when step is reachable and answers for the LIVING pick, not the dead mount...
+		expect( await screen.findByLabelText( 'Number of places' ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: /places left/ } ) ).toBeInTheDocument();
+		// ...and Back renders, landing on the service step exactly as a picker-first mount
+		// would: the chain with the living pick, whose removal restores the full picker.
+		fireEvent.click( screen.getByRole( 'button', { name: 'Back' } ) );
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Remove Wine seminar' } ) );
+		expect( await screen.findByRole( 'button', { name: /^Haircut/ } ) ).toBeInTheDocument();
 	} );
 
 	it( 'routes an availability refusal to the polite region - a 4xx is an answer, not an alarm', async () => {

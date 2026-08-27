@@ -3,9 +3,9 @@
 declare( strict_types=1 );
 
 /**
- * Task 16 concurrency proof #2: opposing-order chains must not deadlock (AGENTS.md section 2.2 --
- * "two chains booking the same pair [of resource-days] in opposite order will deadlock" unless
- * lock acquisition is sorted). No WordPress bootstrap: plain curl against the live REST API.
+ * Task 16 concurrency proof #2: opposing-order chains must not deadlock (two chains booking the
+ * same pair of resource-days in opposite order will deadlock unless lock acquisition is sorted).
+ * No WordPress bootstrap: plain curl against the live REST API.
  *
  * Each round fires two 2-segment chains at once, both touching the *same pair* of resource-days
  * (staff A's day and staff B's day) but declaring their resource ids in opposite order:
@@ -14,13 +14,13 @@ declare( strict_types=1 );
  *   Chain B: [ {cut, B}, {colour, A} ]   -- declares resources [B, A]
  *
  * A naive, unsorted lock-acquisition path would have chain A grab A-then-B while chain B grabs
- * B-then-A -- the classic AB/BA deadlock. `LockKey::sorted` (AGENTS.md section 2.2 step 1) exists
- * specifically to prevent it by always locking ascending by resource id, for both chains alike.
+ * B-then-A -- the classic AB/BA deadlock. `LockKey::sorted` exists specifically to prevent it by
+ * always locking ascending by resource id, for both chains alike.
  *
  * Genuine contention, not just a shared lock: chain A and chain B both start their *cut* segment
  * (duration d) at their own start time, so within a single chain the two segments occupy fixed,
- * non-overlapping windows [0, d) and [d, 2d) relative to that chain's own start (AGENTS.md section 2.4 --
- * "chain segments never overlap in time"). Swapping which resource sits in which window at the
+ * non-overlapping windows [0, d) and [d, 2d) relative to that chain's own start (chain segments
+ * never overlap in time). Swapping which resource sits in which window at the
  * *same* start time therefore produces two chains that never actually touch the same resource at
  * the same clock time -- both would legitimately win, which proves decomposition, not locking.
  * To force a real collision, chain B starts `d` minutes after chain A: chain B's cut-on-B window
@@ -141,7 +141,7 @@ $offsetMin = cut_duration_min( $base, $cutId );
 // holds script nor any earlier round in *this* run has touched.
 $baseStart = ( new DateTimeImmutable( $startBase, new DateTimeZone( 'UTC' ) ) )->modify( '+1 day' );
 
-// One round per calendar day -- day is the resource-day mutex's own granularity (AGENTS.md section 4), so
+// One round per calendar day -- day is the resource-day mutex's own granularity, so
 // this guarantees every round is a clean slate with zero risk of bleeding into working-hours limits
 // the way ten same-day hourly offsets would (0900-1700 doesn't hold ten 90-minute chain footprints).
 $rounds    = 10;

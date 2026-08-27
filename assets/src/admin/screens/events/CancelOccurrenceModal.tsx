@@ -8,10 +8,10 @@ import { errorMessage } from '../../../shared';
 
 interface CancelOccurrenceModalProps {
 	occurrence: Occurrence;
-	/** Owned by `EventsScreen`, not here - its comment there says why the callbacks must outlive this modal. */
+	/** Owned by `EventDetailPage`, not here - its comment there says why the callbacks must outlive this modal. */
 	cancelOccurrence: UseMutationResult< void, Error, number >;
 	onClose: () => void;
-	/** The 409 `referenced` refusal, handed up so `EventsScreen` can show its table-level notice. */
+	/** The 409 `referenced` refusal, handed up so `EventDetailPage` can show its table-level notice. */
 	onConflict: ( occurrenceId: number ) => void;
 }
 
@@ -21,7 +21,7 @@ interface CancelOccurrenceModalProps {
  * (`useCancelOccurrence`'s DELETE - existing bookings remain, new ones are refused), so the
  * answer always arrives after this modal is gone: a landed cancel toasts, and the 409
  * `referenced` a still-actively-booked occurrence is refused with goes up through `onConflict`
- * to the table-level notice `EventsScreen` keeps - there is no drawer backdrop in the way here,
+ * to the table-level notice `EventDetailPage` keeps - there is no editor backdrop in the way here,
  * so table level is exactly where the admin is looking.
  */
 export function CancelOccurrenceModal( { occurrence, cancelOccurrence, onClose, onConflict }: CancelOccurrenceModalProps ) {

@@ -22,14 +22,14 @@ use Reservant\Infrastructure\Db\ResourceRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
 
 /**
- * The reschedule contract (AGENTS.md section 5): all segments move as one atomic release + re-hold,
+ * The reschedule contract: all segments move as one atomic release + re-hold,
  * and partial success is impossible. `test_leaves_the_booking_untouched_when_the_target_is_taken` is
  * the one that matters - a refused move must leave the customer with the booking they already had,
  * so it asserts the ORIGINAL row's status and start time rather than merely that an exception was
  * thrown.
  *
  * Extends `LockedDecisionTestCase` for the same reason `ApprovalLockingTest` and
- * `RejectionLockingTest` do: the section-2.2 lock order and the mask-revision bump are properties of
+ * `RejectionLockingTest` do: the codebase-wide lock order and the mask-revision bump are properties of
  * the statement stream and the committed columns, not of the return value, so nothing else in this
  * file would notice if either were broken. The harness captures wpdb's real `query` filter, so those
  * tests read the statements the code actually issues.
@@ -407,7 +407,7 @@ final class RescheduleBookingTest extends LockedDecisionTestCase {
 	}
 
 	/**
-	 * Lock order, AGENTS.md section 2.2: the slot mutexes are taken INSIDE the transaction and BEFORE
+	 * Lock order: the slot mutexes are taken INSIDE the transaction and BEFORE
 	 * the bookings row. `HoldBooking` locks in exactly that order, so a reschedule that took the
 	 * booking row first would deadlock against an ordinary hold.
 	 *
@@ -532,7 +532,7 @@ final class RescheduleBookingTest extends LockedDecisionTestCase {
 	 *  - **1205, lock-wait timeout.** `innodb_rollback_on_timeout` is OFF by default, so only the
 	 *    STATEMENT rolls back. The transaction stays open WITHOUT the lock and, unguarded, walks
 	 *    straight through the re-read, the release, the capacity checks and COMMIT - a committed
-	 *    capacity write outside the mutex, which is precisely what AGENTS.md section 2.2 exists to
+	 *    capacity write outside the mutex, which is precisely what the lock protocol exists to
 	 *    prevent.
 	 *  - **1213, deadlock.** The server rolls the whole transaction back, so every later statement runs
 	 *    under restored autocommit and commits INDIVIDUALLY - the item DELETE alone, then the INSERT

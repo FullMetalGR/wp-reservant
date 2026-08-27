@@ -1,7 +1,6 @@
 <?php
 /**
- * Uninstall handler (AGENTS.md section 3 and section 7: "keep data by default; purge only if the
- * user opted in").
+ * Uninstall handler: keep data by default; purge only if the user opted in.
  *
  * WordPress runs this file - and nothing else of the plugin - when the user DELETES Reservant from
  * the Plugins screen. Deactivation never reaches it. Because the plugin itself is not loaded here,

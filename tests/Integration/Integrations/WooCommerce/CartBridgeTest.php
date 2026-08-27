@@ -18,8 +18,8 @@ use Reservant\Integrations\WooCommerce\WooPaymentProvider;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The cart half of the non-approval flow (AGENTS.md section 6: "hold -> cart -> order paid ->
- * `ConfirmBooking`"), against real WooCommerce. Everything here is a claim about the live wiring or
+ * The cart half of the non-approval flow (hold -> cart -> order paid ->
+ * `ConfirmBooking`), against real WooCommerce. Everything here is a claim about the live wiring or
  * about WooCommerce's own behaviour: that a boarded hold reads as one cart line per booking item
  * with the booking's price winning over the mirror's, that the order classic checkout builds from
  * that cart carries `ORDER_UUID_META` and pays the booking's total, that paying it walks the loop
@@ -163,7 +163,7 @@ final class CartBridgeTest extends ReservantTestCase {
 	}
 
 	/**
-	 * Cancellation granularity is the container (AGENTS.md section 1): removing ONE segment of a
+	 * Cancellation granularity is the container: removing ONE segment of a
 	 * chain releases the whole booking and sweeps its sibling lines, so a cart holding half a chain
 	 * can never reach checkout - and the sweep's repeat releases are absorbed, not reported.
 	 */
@@ -374,7 +374,7 @@ final class CartBridgeTest extends ReservantTestCase {
 	}
 
 	/**
-	 * Approval flow: NO order exists until approval (AGENTS.md section 6), and a cart line would
+	 * Approval flow: NO order exists until approval, and a cart line would
 	 * become an order at checkout - so an `awaiting_approval` booking never boards, and no order
 	 * carrying its uuid exists anywhere.
 	 */

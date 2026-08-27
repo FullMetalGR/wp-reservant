@@ -114,9 +114,15 @@ describe( 'CalendarNav', () => {
 		expect( screen.getByRole( 'button', { name: 'Day' } ) ).toHaveAttribute( 'aria-pressed', 'false' );
 	} );
 
-	it( 'renders the owning screen\'s filter in the view-controls group', () => {
+	it( 'renders the owning screen\'s filter in a group of its own, apart from the navigation', () => {
+		// The t08 toolbar split: view toggle, date nav and title together on one side, the
+		// slotted filter alone on the other. Sharing a group with the Week toggle is the exact
+		// arrangement the prototype replaced, so the test holds the separation, not just presence.
 		renderNav( { filter: <span data-testid="the-filter" /> } );
-		expect( screen.getByTestId( 'the-filter' ) ).toBeInTheDocument();
+		const filterGroup = screen.getByTestId( 'the-filter' ).parentElement;
+		expect( filterGroup ).toHaveClass( 'rv-cal-toolbar__group' );
+		expect( filterGroup ).not.toContainElement( screen.getByRole( 'button', { name: 'Week' } ) );
+		expect( filterGroup ).not.toContainElement( screen.getByRole( 'button', { name: 'Today' } ) );
 	} );
 
 	it( 'stands complete without a filter - MyCalendarScreen has none to slot in', () => {

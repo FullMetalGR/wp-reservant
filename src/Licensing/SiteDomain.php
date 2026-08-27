@@ -16,7 +16,7 @@ namespace Reservant\Licensing;
  * `home_url()`. That split is not decoration: the normaliser is the part with edge cases worth
  * pinning, and `tests/Unit` bootstraps `vendor/autoload.php` and nothing else, so a normaliser that
  * reached for `home_url()` itself could only ever be tested with WordPress booted. The same split is
- * what lets P8.2's guard ask for this site's domain without importing a second copy of the rules.
+ * what lets the licensing guard's guard ask for this site's domain without importing a second copy of the rules.
  */
 final class SiteDomain {
 

@@ -5,9 +5,11 @@ namespace Reservant\Rest;
 
 use Reservant\Application\ManageToken;
 use Reservant\Infrastructure\Db\BookingRepository;
+use Reservant\Licensing\Feature;
+use Reservant\Licensing\SiteEntitlements;
 
 /**
- * Every `reservant/v1` route, its schema and its permission callback in one place (AGENTS.md section 5).
+ * Every `reservant/v1` route, its schema and its permission callback in one place.
  *
  * Two credentials exist. Managers authenticate as WordPress users and are checked against the
  * `reservant_manage_bookings` capability - never `manage_options`. Guests carry a signed manage
@@ -94,21 +96,28 @@ final class Routes {
 			)
 		);
 
-		register_rest_route(
-			self::NS,
-			'/occurrences/(?P<id>\d+)/seats',
-			array(
-				'methods'             => \WP_REST_Server::READABLE,
-				'callback'            => array( $availability, 'seats' ),
-				'permission_callback' => array( $this, 'allowPublic' ),
-				'args'                => array(
-					'id' => array(
-						'required'          => true,
-						'sanitize_callback' => 'absint',
+		// The ONE public route a feature owns outright, so it is withheld at
+		// registration the way `Admin\AdminRoutes::route()` withholds the eight admin ones, and
+		// WordPress answers its own `rest_no_route`. Guarded inline rather than through a wrapper
+		// like that file's, because a wrapper earns its keep by writing the skip once across many
+		// paths and here there is exactly one - the other nine routes are floor.
+		if ( SiteEntitlements::current( new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) )->allows( Feature::SeatMaps ) ) {
+			register_rest_route(
+				self::NS,
+				'/occurrences/(?P<id>\d+)/seats',
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( $availability, 'seats' ),
+					'permission_callback' => array( $this, 'allowPublic' ),
+					'args'                => array(
+						'id' => array(
+							'required'          => true,
+							'sanitize_callback' => 'absint',
+						),
 					),
-				),
-			)
-		);
+				)
+			);
+		}
 
 		register_rest_route(
 			self::NS,
@@ -197,7 +206,7 @@ final class Routes {
 	/**
 	 * The service catalogue, availability and seat maps are the shop window - readable by anyone,
 	 * exactly as they are on the site's own pages. Written out rather than `__return_true` so the
-	 * decision is visible at the call site (AGENTS.md section 5).
+	 * decision is visible at the call site.
 	 */
 	public function allowPublic(): bool {
 		return true;

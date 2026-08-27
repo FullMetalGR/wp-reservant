@@ -4,7 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Application;
 
 /**
- * A slot that the client believed was free is not (AGENTS.md section 2.2): availability reads are
+ * A slot that the client believed was free is not: availability reads are
  * advisory, the locked re-validation is the authority, and this is a normal outcome (HTTP 409).
  */
 final class SlotConflict extends \RuntimeException {

@@ -13,7 +13,7 @@ use Reservant\Infrastructure\Db\ResourceDayRepository;
 use Reservant\Infrastructure\Db\TransactionRunner;
 
 /**
- * The AGENTS.md section 2.2 write protocol, stated once, for the four use cases that are the same
+ * The locked write protocol, stated once, for the four use cases that are the same
  * act: a guarded booking state transition.
  *
  * `CancelBooking`, `ApproveBooking`, `RejectBooking` and `ExpireHolds` each ran their own copy of
@@ -116,7 +116,7 @@ final class GuardedWrite {
 		bool $lockRow = true
 	): array {
 		// Mutex rows must exist before the transaction opens - SELECT ... FOR UPDATE cannot lock a
-		// row that is not there (AGENTS.md section 2.2).
+		// row that is not there.
 		$this->resourceDays->ensure( $keys );
 
 		$snapshot = $this->txn->run(
@@ -145,8 +145,8 @@ final class GuardedWrite {
 				if ( $to->releasesSeatClaims() ) {
 					$this->bookings->releaseSeatClaims( $bookingId );
 				}
-				// The free/busy mask is cached on `reservant_resource_days.rev` (AGENTS.md section
-				// 2.4 step 6). A transition that changes whether the slot blocks and does not bump
+				// The free/busy mask is cached on `reservant_resource_days.rev`.
+				// A transition that changes whether the slot blocks and does not bump
 				// it leaves the slot cached at its old answer.
 				$this->resourceDays->bumpRev( $keys );
 				$this->audit->record( $bookingId, $actor, $action );

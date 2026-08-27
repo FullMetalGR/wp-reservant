@@ -10,8 +10,8 @@ declare( strict_types=1 );
  * Four things make this more than `zip -r reservant.zip .`:
  *
  * 1. THE DEVELOPER'S `vendor/` IS NOT THE SHIPPED ONE, AND MUST SURVIVE. This repository's
- *    `vendor/` holds phpunit, phpstan, phpcs, wpcs and the polyfills, and four of the CI gates in
- *    AGENTS.md section 8 (`composer lint`, `composer stan`, `composer test:unit`,
+ *    `vendor/` holds phpunit, phpstan, phpcs, wpcs and the polyfills, and four of the CI gates
+ *    (`composer lint`, `composer stan`, `composer test:unit`,
  *    `composer test:integration`) run straight out of it. A `composer install --no-dev` in this
  *    directory would delete every one of them and break the repository for whoever pulls next -
  *    the packaging step is the last place that should cost somebody an afternoon. So the
@@ -56,12 +56,12 @@ declare( strict_types=1 );
 /**
  * The plugin's shipped top level, exactly. This is a MANIFEST, not a filter: the staging copy
  * takes these entries and nothing else, which is why no exclusion list of tracked-but-unshipped
- * paths (AGENTS.md, tests/, assets/, bin/, docs/, the dotfiles, the tool configs) has
+ * paths (tests/, assets/, bin/, docs/, the dotfiles, the tool configs) has
  * to be maintained anywhere - a file ships because it is named here or because Composer put it in
  * `vendor/`, and there is no third way in.
  *
  * `build/` and `vendor/` are produced first and copied last; the rest are tracked files.
- * `templates/` and `languages/` from the AGENTS.md section 3 layout do not exist yet - when the
+ * `templates/` and `languages/` from the planned plugin layout do not exist yet - when the
  * first one does, it ships by being added here, and the root check below is what will notice.
  *
  * `readme.txt` and `CHANGELOG.md` are the customer's documentation and they are on this list for
@@ -93,8 +93,8 @@ const SHIPPED = array(
  * - the two `require` targets in `reservant.php` (lines 28 and 35). The autoloader is unguarded,
  *   so a zip without it is a white screen the moment WordPress activates the plugin; Action
  *   Scheduler is behind a `file_exists()` guard, so its absence is silent instead - and every
- *   reminder, hold-expiry sweep and approval nag simply never fires (AGENTS.md section 7:
- *   scheduling is Action Scheduler only, never bare wp_cron).
+ *   reminder, hold-expiry sweep and approval nag simply never fires (scheduling is Action
+ *   Scheduler only, never bare wp_cron).
  * - every asset the three enqueuers name: `Admin\AdminPage` (admin.*), `Frontend\Assets`
  *   (widget.*, style-widget.css) and `Frontend\Block` (editor.*). The RTL twins are in the list
  *   because both stylesheets are registered with `wp_style_add_data( ..., 'rtl', 'replace' )`,
@@ -278,8 +278,8 @@ function fail( string $message ): never {
  * The version, read from `reservant.php` and required to agree with itself.
  *
  * It lives in two places - the `Version:` plugin header WordPress reads, and the
- * `RESERVANT_VERSION` constant the migration runner compares against on every load (AGENTS.md
- * section 4) - and the two drifting apart is a real bug with real consequences: WordPress would
+ * `RESERVANT_VERSION` constant the migration runner compares against on every load - and the
+ * two drifting apart is a real bug with real consequences: WordPress would
  * show one number while the schema upgrade fired on the other. Packaging is the last moment
  * anybody looks, so it is the right moment to refuse. Reading rather than taking an argument for
  * the same reason: a zip whose name disagrees with the plugin inside it is a support ticket.

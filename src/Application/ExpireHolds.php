@@ -8,7 +8,7 @@ use Reservant\Infrastructure\Db\BookingRepository;
 use Reservant\Infrastructure\Db\LockKey;
 
 /**
- * The hold sweeper. Correctness never depends on it having run (AGENTS.md section 2.1): expired holds
+ * The hold sweeper. Correctness never depends on it having run: expired holds
  * are already free by time comparison in every query. This only tidies rows and fires the
  * notification hook.
  */
@@ -28,7 +28,7 @@ final class ExpireHolds {
 	 *
 	 * **A booking this iteration could not take is SKIPPED, not fatal.** One bad row must not stop the
 	 * sweep: whatever went wrong this minute is very likely fine on the next run, and every other
-	 * booking in the batch is independent of it. AGENTS.md section 2.1 permits this in both
+	 * booking in the batch is independent of it. The design permits this in both
 	 * directions - correctness never depends on the sweeper having run, and a lapsed hold is already
 	 * free by time comparison in every query - so aborting and skipping are equally safe, and
 	 * skipping does strictly more work.
@@ -54,8 +54,8 @@ final class ExpireHolds {
 	 * other `lock_unavailable` refusal in the codebase. The consequence stays bounded regardless:
 	 * `TransactionRunner` has already rolled back whatever the failed statement was mid-transaction, so
 	 * nothing corrupts - the row simply stays held-and-lapsed, exactly as it was before this iteration,
-	 * and the next sweep (or a fresh hold's own inline reap) tries it again. AGENTS.md section 2.1 is
-	 * why that is an acceptable place to land: correctness never depends on the sweeper having run.
+	 * and the next sweep (or a fresh hold's own inline reap) tries it again. That is
+	 * an acceptable place to land because correctness never depends on the sweeper having run.
 	 *
 	 * `expireByUuid()` is deliberately NOT given this catch: it targets exactly one booking, so there
 	 * is no rest-of-the-batch to protect and a swallowed failure would simply be a lost one. Note what
@@ -99,7 +99,7 @@ final class ExpireHolds {
 
 	/**
 	 * Expire a single booking by uuid, through the same terminal transition `run()` batches over.
-	 * Extracted so `Jobs::TIMEOUT` (AGENTS.md "Approval holds", `on_approval_timeout = 'expire'`)
+	 * Extracted so `Jobs::TIMEOUT` (`on_approval_timeout = 'expire'`)
 	 * can target exactly the one booking a timer fired for, without duplicating the
 	 * reap/lock/transition sequence. A `null` return is not an error - the booking may already be
 	 * confirmed, rejected, or expired by the time this runs.

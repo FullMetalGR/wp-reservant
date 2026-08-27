@@ -75,7 +75,10 @@ export function gridFormatsFor( pattern: string ): Formats {
 	};
 }
 
-/** The hue of everything that names no staff member - today that is only the `occurrence` events. */
+/**
+ * The hue of everything that names no staff member: the `occurrence` events, the whole grid of a
+ * monochrome site (`eventPropGetterFor`), and the legend's own event key (`CalendarLegend`).
+ */
 export const NEUTRAL_COLOR = '#6b7280';
 
 /**
@@ -145,6 +148,12 @@ export interface ReservantCalendarProps {
 	date: Date;
 	staffFilter: number | 'all';
 	readOnly?: boolean;
+	/**
+	 * Paint every block in the neutral grey instead of the staff palette. The owning screen sets
+	 * this where the palette has nothing to distinguish - a site without the staff addon runs on
+	 * one implicit member (see `eventPropGetterFor`).
+	 */
+	monochrome?: boolean;
 	onSelectSlot?: ( slot: CalendarSlot ) => void;
 	onSelectEvent?: ( event: CalEvent ) => void;
 }
@@ -169,18 +178,35 @@ export function visibleEvents( events: CalEvent[], staffFilter: number | 'all' )
 // which is why it carries its own opaque fill rather than inheriting the event's.
 
 /**
+ * The shortest event that gets a time line under its title. The number is geometry, not taste:
+ * `_calendar.scss` draws an hour at `$hour-height` (64px), so a 45-minute block is 48px - the
+ * first height with room for the title line, the gap and the time line inside the block's own
+ * padding. Anything shorter used to CLIP the time line mid-glyph instead of omitting it, which
+ * read as a rendering bug on every 30-minute booking; the t08 prototype cuts the same way (its
+ * sub-hour chips carry the title alone). Deliberately module-private: eventContent.test.tsx
+ * pins the cutoff through the RENDERED outcome, so importing the number would let the test
+ * re-derive the answer from the same constant it is supposed to be checking.
+ */
+const TIME_RANGE_MIN_MINUTES = 45;
+
+/** Whether this block is tall enough for its time line - see `TIME_RANGE_MIN_MINUTES`. */
+function showsTimeRange( event: CalEvent ): boolean {
+	return ( event.end.getTime() - event.start.getTime() ) / 60000 >= TIME_RANGE_MIN_MINUTES;
+}
+
+/**
  * The event body, and the only time range the block shows: the library's own `.rbc-event-label` is
  * suppressed in `_calendar.scss` (see the comment there for what it did wrong). Title first, bold,
- * ellipsised on overflow; the range small underneath, so a block too short for two lines drops the
- * time and keeps the title - the opposite of what the library did.
+ * ellipsised on overflow; the range small underneath - the two-line chip the t08 prototype draws -
+ * except on a block too short to hold it (`TIME_RANGE_MIN_MINUTES`), which keeps the title alone
+ * rather than a clipped sliver of digits.
  *
  * The range is spelled in the site's `time_format` - the same `siteFormats().time` the grid's own
  * strings are built from in `gridFormatsFor()`, so the block, the gutter beside it and the drag
  * box over it always carry one clock. The longer 12-hour forms (`2:30 pm`) do not resurrect the
  * mid-glyph clipping that got the library's label suppressed: that label was nowrap-plus-hidden
- * on the block's FIRST line, while this line wraps at its own spaces (`.rbc-event-content` is
- * `word-wrap: break-word`) and is the sacrificial second line the vertical-overflow rule already
- * drops before the title.
+ * on the block's FIRST line, while this one only renders where the block has a whole line to
+ * give it.
  *
  * Typed against just the event rather than the library's `EventProps`: the extra props there
  * (localizer, slot bounds) are unused here, and the narrower signature is still assignable where
@@ -197,10 +223,17 @@ export function EventContent( { event }: { event: CalEvent } ) {
 					</span>
 				) }
 				<span className="rv-cal-event__title">{ event.title }</span>
+				{ undefined !== event.count && (
+					<span className="rv-cal-event__count">
+						{ `${ event.count.booked }/${ event.count.capacity }` }
+					</span>
+				) }
 			</span>
-			<span className="rv-cal-event__time">
-				{ timeRangeIn( siteFormats().time, event ) }
-			</span>
+			{ showsTimeRange( event ) && (
+				<span className="rv-cal-event__time">
+					{ timeRangeIn( siteFormats().time, event ) }
+				</span>
+			) }
 		</div>
 	);
 }
@@ -215,50 +248,59 @@ export function EventContent( { event }: { event: CalEvent } ) {
  * its own hue fading downward (event-style, capacity-based rather than staff-based), and a plain
  * `booking` is the bare fill-plus-border. Color itself always comes from `colorFor()` so the same
  * resource reads the same color in every event kind.
+ *
+ * A factory over `monochrome` because the palette answers "whose booking is this", and on a site
+ * without the staff addon there is no whose: every booking sits on the one implicit member, so
+ * `colorFor()` would paint the whole grid in whichever hue that member's id happens to land on -
+ * a colour that looks like information and is not. The settled rule (map.md ticket 08, answer 6)
+ * is that such a site gets the neutral grey everywhere instead, and the caller decides by the
+ * same one-value rule that hides its staff filter.
  */
-const eventPropGetter: EventPropGetter< CalEvent > = ( event ) => {
-	const color = null === event.resourceId ? NEUTRAL_COLOR : colorFor( event.resourceId );
+function eventPropGetterFor( monochrome: boolean ): EventPropGetter< CalEvent > {
+	return ( event ) => {
+		const color = monochrome || null === event.resourceId ? NEUTRAL_COLOR : colorFor( event.resourceId );
 
-	if ( 'gap' === event.kind ) {
-		return {
-			className: 'reservant-cal-event reservant-cal-event--gap',
-			style: {
-				backgroundColor: 'transparent',
-				backgroundImage: `repeating-linear-gradient(45deg, ${ color }${ GAP_HATCH_ALPHA_HEX }, ${ color }${ GAP_HATCH_ALPHA_HEX } 6px, transparent 6px, transparent 12px)`,
-				border: `1px dashed ${ color }`,
-				// The gap is the one event kind with no opaque fill of its own: the hatching is drawn
-				// over whatever the grid is painted in, so its label has to follow the theme rather
-				// than name a colour. A fixed near-black here reads at 1.05:1 on the dark surface.
-				color: 'var(--rv-text)',
-			},
-		};
-	}
+		if ( 'gap' === event.kind ) {
+			return {
+				className: 'reservant-cal-event reservant-cal-event--gap',
+				style: {
+					backgroundColor: 'transparent',
+					backgroundImage: `repeating-linear-gradient(45deg, ${ color }${ GAP_HATCH_ALPHA_HEX }, ${ color }${ GAP_HATCH_ALPHA_HEX } 6px, transparent 6px, transparent 12px)`,
+					border: `1px dashed ${ color }`,
+					// The gap is the one event kind with no opaque fill of its own: the hatching is drawn
+					// over whatever the grid is painted in, so its label has to follow the theme rather
+					// than name a colour. A fixed near-black here reads at 1.05:1 on the dark surface.
+					color: 'var(--rv-text)',
+				},
+			};
+		}
 
-	if ( 'occurrence' === event.kind ) {
+		if ( 'occurrence' === event.kind ) {
+			return {
+				className: 'reservant-cal-event reservant-cal-event--occurrence',
+				style: {
+					backgroundColor: tinted( color ),
+					// The banner is the hue itself fading downward, not the old white wash: a white
+					// gradient is invisible on a light tint and washes the label out on a dark one,
+					// while the hue-at-alpha form reads on both themes and its darkest point still
+					// clears AA (contrast.test.ts measures the gradient top, not the resting fill).
+					backgroundImage: `linear-gradient(180deg, ${ color }${ OCCURRENCE_BANNER_ALPHA_HEX }, ${ color }00)`,
+					borderLeft: `4px solid ${ color }`,
+					color: 'var(--rv-text)',
+				},
+			};
+		}
+
 		return {
-			className: 'reservant-cal-event reservant-cal-event--occurrence',
+			className: 'reservant-cal-event reservant-cal-event--booking',
 			style: {
 				backgroundColor: tinted( color ),
-				// The banner is the hue itself fading downward, not the old white wash: a white
-				// gradient is invisible on a light tint and washes the label out on a dark one,
-				// while the hue-at-alpha form reads on both themes and its darkest point still
-				// clears AA (contrast.test.ts measures the gradient top, not the resting fill).
-				backgroundImage: `linear-gradient(180deg, ${ color }${ OCCURRENCE_BANNER_ALPHA_HEX }, ${ color }00)`,
 				borderLeft: `4px solid ${ color }`,
 				color: 'var(--rv-text)',
 			},
 		};
-	}
-
-	return {
-		className: 'reservant-cal-event reservant-cal-event--booking',
-		style: {
-			backgroundColor: tinted( color ),
-			borderLeft: `4px solid ${ color }`,
-			color: 'var(--rv-text)',
-		},
 	};
-};
+}
 
 /**
  * Wraps react-big-calendar's week/day grid (Task 14 brief). Filters `events` down to `staffFilter`
@@ -275,6 +317,7 @@ export function ReservantCalendar( {
 	date,
 	staffFilter,
 	readOnly = false,
+	monochrome = false,
 	onSelectSlot,
 	onSelectEvent,
 }: ReservantCalendarProps ) {
@@ -290,6 +333,10 @@ export function ReservantCalendar( {
 	// page, and `formats` is identity-compared inside the library.
 	const { time: timePattern } = siteFormats();
 	const formats = useMemo( () => gridFormatsFor( timePattern ), [ timePattern ] );
+
+	// Memoized so the getter's identity only changes when the palette decision does - a fresh
+	// function every render would make the library restyle every block for nothing.
+	const eventPropGetter = useMemo( () => eventPropGetterFor( monochrome ), [ monochrome ] );
 
 	const visible = visibleEvents( events, staffFilter );
 

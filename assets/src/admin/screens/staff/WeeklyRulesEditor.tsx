@@ -13,6 +13,15 @@ const WEEKDAYS: { value: number; label: string }[] = [
 	{ value: 7, label: __( 'Sunday', 'reservant' ) },
 ];
 
+/**
+ * The translated name of an ISO weekday, for anything that prints a rule outside this editor -
+ * Settings > Opening hours' read-only roster after a staff lapse is the caller today. Exported
+ * from here so there is exactly one weekday list to translate.
+ */
+export function weekdayLabel( weekday: number ): string {
+	return WEEKDAYS.find( ( day ) => day.value === weekday )?.label ?? String( weekday );
+}
+
 interface WeeklyRulesEditorProps {
 	rules: RuleRow[];
 	onAdd: ( weekday: number ) => void;

@@ -5,8 +5,17 @@ namespace Reservant\Tests\Integration;
 
 use Reservant\Infrastructure\Db\Migrations;
 use Reservant\Infrastructure\Scheduler\Jobs;
+use Reservant\Licensing\Entitlements;
+use Reservant\Licensing\SiteEntitlements;
 
 abstract class ReservantTestCase extends \WP_UnitTestCase {
+
+	/**
+	 * The slug set this test's site has bought, or null for all four.
+	 *
+	 * @var list<string>|null
+	 */
+	private ?array $entitlements = null;
 
 	public function set_up(): void {
 		parent::set_up();
@@ -29,6 +38,16 @@ abstract class ReservantTestCase extends \WP_UnitTestCase {
 		// `Licensing\LicenseRecord::persist()` and survives the harness's rollback through the object
 		// cache exactly as `reservant_settings` does. Every licensing test starts from "no license".
 		delete_option( 'reservant_license' );
+		// Same leak again, one row over. `Plugin::boot()` runs the one-time grandfathering during
+		// this process's bootstrap and leaves its marker behind, so without this every test would
+		// find the question already asked and answered - and `GrandfatheringTest` could not ask it.
+		delete_option( 'reservant_entitlements_grandfathered' );
+		// `Migrations::run()` above writes the implicit staff member, and the TRUNCATE right after it
+		// takes the ROW without touching the option holding its id - so without this every test
+		// would start with a pointer to a resource that is not there. Cleared rather than re-seeded,
+		// for the reason the licence row is: a test that needs one says so, and the tests that are
+		// ABOUT its absence need the absence to survive.
+		delete_option( \Reservant\Infrastructure\Db\ImplicitResource::OPTION );
 		self::clearRateLimiter();
 		self::silenceMailTransport();
 		// The provider is memoized per request; a test that installs a fake must not leak it into
@@ -39,7 +58,65 @@ abstract class ReservantTestCase extends \WP_UnitTestCase {
 		// The licensing twin of the line above, memoized per request in the same shape. A test that
 		// filters in a fake `LicenseManager` must not leave it resolved for the next one.
 		\Reservant\Licensing\Providers::reset();
+		\Reservant\Licensing\SiteEntitlements::reset();
+		// Route REGISTRATION now depends on entitlements (`Rest\Admin\AdminRoutes::route()` withholds
+		// the eight feature-owned paths), and `rest_api_init` fires once per REST server - so the
+		// first test in the process to build one would otherwise freeze the route table for every
+		// test after it, whatever license those tests then write in their own `set_up()`. In
+		// production one request gets one route table; here one test gets one, for the same reason.
+		// Nulled rather than rebuilt: the rebuild has to happen after the subclass has licensed its
+		// site, which is after this method returns, so the first `rest_get_server()` in the test body
+		// is the right moment and `rest_get_server()` picks it already.
+		global $wp_rest_server;
+		$wp_rest_server = null;
+		$this->entitlements = null;
+		add_filter( 'reservant/entitlements', array( $this, 'entitlementsForThisTest' ), 10, 2 );
 		$this->resetRewriteAndTheme();
+	}
+
+	/**
+	 * Entitlements default to ALL FOUR, which licence state deliberately does not.
+	 *
+	 * The two are separate axes and must never
+	 * collapse into one check - so the harness has to keep them separately testable, and defaulting
+	 * them the same way would make that impossible. `set_up()` starts every site UNLICENSED, because
+	 * the enforcement gate is about configuration writes and a default licence would make it
+	 * untestable. Entitlements are about whether a feature exists at all, and a default of "none"
+	 * would leave six hundred tests exercising a site that sells nothing, every one of them failing
+	 * for a reason that has nothing to do with what it is about.
+	 *
+	 * This is not a fiction invented for the tests. It is the `RESERVANT_ENTITLEMENTS` development
+	 * packaging the spec already blesses for `wp-env`, reached through `reservant/entitlements`
+	 * because a filter needs no `define()` and can be changed per case.
+	 *
+	 * `PublicEntitlementGateTest` and `AdminRouteGatingTest` override it through `entitledTo()`, and
+	 * one of them asserts what a site with NO entitlements sells, which is nothing - so the default
+	 * here hides that fact from no one.
+	 *
+	 * @param mixed $default Ignored: this filter decides outright rather than narrowing.
+	 */
+	public function entitlementsForThisTest( mixed $default ): Entitlements {
+		unset( $default );
+		return null === $this->entitlements ? Entitlements::all() : Entitlements::fromSlugs( $this->entitlements );
+	}
+
+	/**
+	 * Say what this site has bought, and rebuild the REST server so its route table agrees.
+	 *
+	 * The rebuild is the point: entitlements are read when routes REGISTER, and `rest_api_init`
+	 * fires once per server, so a filter changed after the server exists would move the controller
+	 * checks without moving the route table - the two would disagree, which is the one state the
+	 * boundary must never be in.
+	 *
+	 * @param list<string> $slugs
+	 */
+	protected function entitledTo( array $slugs ): void {
+		$this->entitlements = $slugs;
+		SiteEntitlements::reset();
+
+		global $wp_rest_server;
+		$wp_rest_server = null;
+		rest_get_server();
 	}
 
 	/**
@@ -136,7 +213,7 @@ abstract class ReservantTestCase extends \WP_UnitTestCase {
 
 	/**
 	 * `RateLimiter::allow()` counts in a transient, and a hold's own locked write commits the
-	 * enclosing connection (AGENTS.md section 2.2) - so a counter left by an earlier test class
+	 * enclosing connection - so a counter left by an earlier test class
 	 * outlives the harness's per-test ROLLBACK. Every caller of `POST /holds` buckets on the same
 	 * client IP under this harness (`wordpress-phpunit/includes/functions.php` hard-codes
 	 * `$_SERVER['REMOTE_ADDR']` to `127.0.0.1` for the whole run, and nothing resets it per test), so
@@ -154,7 +231,7 @@ abstract class ReservantTestCase extends \WP_UnitTestCase {
 	 * Action Scheduler's tables are outside every isolation mechanism this suite has.
 	 *
 	 * They are not among the plugin tables truncated above, and WordPress's per-test transaction does
-	 * not cover them either: `TransactionRunner`'s own `START TRANSACTION` (AGENTS.md section 2.2)
+	 * not cover them either: `TransactionRunner`'s own `START TRANSACTION`
 	 * implicitly commits the enclosing one, so every approval hold a test mints leaves its three nag
 	 * rows and its timeout row behind - permanently, across whole suite runs, on a wp-env volume that
 	 * is never recreated. Observed at 1422 pending rows, at which point a booking's own three nags
@@ -189,7 +266,7 @@ abstract class ReservantTestCase extends \WP_UnitTestCase {
 	 * A fixture instant, always a week or more ahead of the wall clock.
 	 *
 	 * HoldBooking measures lead time and horizon from `max(injected now, wall clock)` so that a
-	 * lagging clock cannot book into the past (AGENTS.md section 2.2 step 3). Hard-coded calendar dates
+	 * lagging clock cannot book into the past. Hard-coded calendar dates
 	 * would therefore start failing the day they slipped behind today. Day 0 is the "now" these
 	 * tests inject; bookings live on day 1 and later.
 	 */

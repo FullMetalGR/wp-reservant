@@ -8,7 +8,7 @@ namespace Reservant\Application\Payment;
  * yesterday with `online` services still on the books.
  *
  * Every method answers rather than throws, and the answers are what make `online` degrade to
- * `onsite` (AGENTS.md section 6) instead of breaking: `isAvailable()` is false, so `ConfirmBooking`
+ * `onsite` instead of breaking: `isAvailable()` is false, so `ConfirmBooking`
  * stops refusing `online_payment_required` and the guest can book, and `ApproveBooking` keeps
  * landing approvals on `confirmed` rather than stranding them in `awaiting_payment` with nothing to
  * pay - both ask that one question BEFORE acting, so `createOrder()` is never reached on the

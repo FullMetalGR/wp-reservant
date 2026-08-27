@@ -119,18 +119,18 @@ final class GuardedWritesTest extends ReservantTestCase {
 	/** Rows A-B, two seats each. @return int seat_map_id */
 	private function seatMap(): int {
 		global $wpdb;
-		$wpdb->insert( $wpdb->prefix . 'reservant_seat_maps', array( 'name' => 'Hall', 'spec' => 'rows A-B, 2 per row' ) );
+		$wpdb->insert( $wpdb->prefix . 'reservant_seat_maps', array( 'name' => 'Hall', 'grid_rows' => 2, 'grid_cols' => 2 ) );
 		$mapId = (int) $wpdb->insert_id;
 		$cells = array(
-			array( 'A', 'A1', 0, 0 ),
-			array( 'A', 'A2', 0, 1 ),
-			array( 'B', 'B1', 1, 0 ),
-			array( 'B', 'B2', 1, 1 ),
+			array( 'A1', 0, 0 ),
+			array( 'A2', 0, 1 ),
+			array( 'B1', 1, 0 ),
+			array( 'B2', 1, 1 ),
 		);
 		foreach ( $cells as $cell ) {
 			$wpdb->insert(
 				$wpdb->prefix . 'reservant_seats',
-				array( 'seat_map_id' => $mapId, 'row_label' => $cell[0], 'seat_label' => $cell[1], 'sort_row' => $cell[2], 'sort_col' => $cell[3], 'kind' => 'seat' )
+				array( 'seat_map_id' => $mapId, 'seat_label' => $cell[0], 'named' => 0, 'sort_row' => $cell[1], 'sort_col' => $cell[2], 'zone_id' => null )
 			);
 		}
 		return $mapId;
@@ -398,7 +398,7 @@ final class GuardedWritesTest extends ReservantTestCase {
 			'/^\s*INSERT\s+INTO\s+\S*reservant_seat_maps\b/is',
 			'INSERT INTO reservant_no_such_table (id) VALUES (1)',
 			static function () use ( $wpdb ): void {
-				( new SeatMapRepository( $wpdb ) )->insert( 'Hall', 'rows A-B, 2 per row' );
+				( new SeatMapRepository( $wpdb ) )->insert( 'Hall', 2, 2 );
 			}
 		);
 		self::assertSame( 'lock_unavailable', $refusal, 'a seat map row that failed to insert must refuse before any seat is attached to it' );
@@ -716,8 +716,8 @@ final class GuardedWritesTest extends ReservantTestCase {
 	 * `GuardedWrite` re-runs `ResourceDayRepository::ensure()` before opening its transaction, even
 	 * though the hold that created the booking already made those mutex rows. That looks redundant
 	 * and is not: `LockManager::acquire()` refuses `lock_unavailable` when a resource-day key has no
-	 * row to lock (SELECT ... FOR UPDATE cannot lock a row that is not there, AGENTS.md section
-	 * 2.2), so a booking whose mutex rows have gone would become permanently uncancellable rather
+	 * row to lock (SELECT ... FOR UPDATE cannot lock a row that is not
+	 * there), so a booking whose mutex rows have gone would become permanently uncancellable rather
 	 * than merely unlocked.
 	 *
 	 * Deleting the rows is the only way to reach that state today, which is exactly why the step was

@@ -5,7 +5,7 @@ namespace Reservant\Domain\Availability;
 
 /**
  * The pair of masks one resource-day needs, because opening hours and buffers answer different
- * questions (AGENTS.md section 2.4).
+ * questions.
  *
  * - `openMask` - bit set = the staff member is at work. Knows nothing about bookings.
  * - `busyFreeMask` - bit set = the staff member is not already committed to a blocking booking

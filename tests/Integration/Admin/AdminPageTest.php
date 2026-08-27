@@ -17,7 +17,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `Admin\AdminPage` (AGENTS.md P4, Task 13): menu registration per role, the shared mount-point
+ * `Admin\AdminPage`: menu registration per role, the shared mount-point
  * page callback, the enqueue gate (only our own pages), the inline boot config, and the Bookings
  * submenu's pending-approval bubble.
  */
@@ -66,14 +66,15 @@ final class AdminPageTest extends ReservantTestCase {
 
 	// ---------------------------------------------------------------- menu registration
 
-	public function testAdministratorSeesAllSevenPagesUnderTheTopLevelMenu(): void {
+	public function testAdministratorSeesAllSixPagesUnderTheTopLevelMenu(): void {
 		$this->asAdmin();
 		( new AdminPage() )->menu();
 
+		// No Events page: the catalog is the one screen for both service types.
 		self::assertCount(
-			7,
+			6,
 			$GLOBALS['submenu']['reservant'] ?? array(),
-			'Calendar, Bookings, Services, Staff, Events, Seat Maps, Settings'
+			'Calendar, Bookings, Services, Staff, Seat Maps, Settings'
 		);
 		self::assertArrayNotHasKey( 'reservant-my-calendar', array_flip( array_column( $GLOBALS['menu'], 2 ) ) );
 	}

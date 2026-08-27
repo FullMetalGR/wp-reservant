@@ -23,8 +23,8 @@ use Reservant\Tests\Integration\Payment\FakePaymentProvider;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The approve -> payment half of the bridge (AGENTS.md section 6: "On approve, create the order and
- * email the payment link. The booking moves to `awaiting_payment` with its own TTL"), driven
+ * The approve -> payment half of the bridge (on approve, create the order and
+ * email the payment link; the booking moves to `awaiting_payment` with its own TTL), driven
  * through `ApproveBooking` with a fake provider - the fast layer of P7's two-part strategy. What
  * the REAL WooCommerce order looks like is `Integrations/WooCommerce/ApprovalPaymentTest`'s claim.
  *

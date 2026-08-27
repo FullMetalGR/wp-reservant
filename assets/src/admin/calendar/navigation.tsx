@@ -83,9 +83,10 @@ interface CalendarNavProps {
 	onNavigate: ( direction: 1 | -1 ) => void;
 	onToday: () => void;
 	/**
-	 * The owning screen's filter control, rendered beside the view toggle. A slot rather than
-	 * anything stateful because the filter's state belongs to the screen that acts on it
-	 * (`CalendarScreen` feeds it into its fetch and its manual-booking prefill), and because
+	 * The owning screen's filter control, rendered alone at the toolbar's right end - the type
+	 * segmented control, on the screen that has one (the rest of `CalendarScreen`'s filters live
+	 * in the labelled bar above the grid, per the t08 resolution). A slot rather than anything
+	 * stateful because the filter's state belongs to the screen that acts on it, and because
 	 * `MyCalendarScreen` has no filter at all - the layout stands with the slot empty.
 	 */
 	filter?: ReactNode;
@@ -101,10 +102,12 @@ const VIEW_OPTIONS: readonly { value: CalView; label: () => string }[] = [
 /**
  * The calendar toolbar, in two groups - shared by `CalendarScreen` and `MyCalendarScreen`.
  *
- * WHERE you are on the left: Previous/Today/Next and, right beside the buttons that change it, the
- * date title. HOW you are looking at it on the right: the week/day toggle and whatever filter the
- * owning screen slots in. An `h2` under the shell's screen-title `h1`, so the date is also
- * reachable by heading navigation.
+ * The left group is the t08 prototype's row, in its order: the week/day toggle first, then
+ * Today and Previous/Next, then the date title those buttons move. Toggle before buttons because
+ * the toggle changes what one press of Previous MEANS - a week or a day - so it reads before
+ * them. The right end holds only whatever filter the owning screen slots in, and the layout
+ * stands with the slot empty. The title is an `h2` under the shell's screen-title `h1`, so the
+ * date is also reachable by heading navigation.
  */
 export function CalendarNav( { view, date, titleId, onChangeView, onNavigate, onToday, filter }: CalendarNavProps ) {
 	// The same bootstrap field the owning screen feeds `rangeFor` and the grid's localizer read
@@ -114,24 +117,22 @@ export function CalendarNav( { view, date, titleId, onChangeView, onNavigate, on
 	return (
 		<>
 			<div className="rv-cal-toolbar__group">
-				<ButtonGroup>
-					<Button onClick={ () => onNavigate( -1 ) }>{ __( 'Previous', 'reservant' ) }</Button>
-					<Button onClick={ onToday }>{ __( 'Today', 'reservant' ) }</Button>
-					<Button onClick={ () => onNavigate( 1 ) }>{ __( 'Next', 'reservant' ) }</Button>
-				</ButtonGroup>
-				<h2 className="rv-cal-title" id={ titleId }>
-					{ calendarTitle( date, view, weekStartsOn ) }
-				</h2>
-			</div>
-			<div className="rv-cal-toolbar__group">
 				<SegmentedControl< CalView >
 					label={ __( 'Calendar view', 'reservant' ) }
 					value={ view }
 					options={ VIEW_OPTIONS.map( ( option ) => ( { ...option, label: option.label() } ) ) }
 					onChange={ onChangeView }
 				/>
-				{ filter }
+				<ButtonGroup>
+					<Button onClick={ onToday }>{ __( 'Today', 'reservant' ) }</Button>
+					<Button onClick={ () => onNavigate( -1 ) }>{ __( 'Previous', 'reservant' ) }</Button>
+					<Button onClick={ () => onNavigate( 1 ) }>{ __( 'Next', 'reservant' ) }</Button>
+				</ButtonGroup>
+				<h2 className="rv-cal-title" id={ titleId }>
+					{ calendarTitle( date, view, weekStartsOn ) }
+				</h2>
 			</div>
+			{ undefined !== filter && <div className="rv-cal-toolbar__group">{ filter }</div> }
 		</>
 	);
 }

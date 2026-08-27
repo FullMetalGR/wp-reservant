@@ -15,13 +15,13 @@ use Reservant\Notifications\SiteTime;
 use Reservant\Rest\Input;
 
 /**
- * Hold -> cart, for the NON-APPROVAL flow only (AGENTS.md section 6: "hold -> cart -> order paid ->
- * ConfirmBooking"). One cart line per booking item, the booking uuid on every line, and the order
+ * Hold -> cart, for the NON-APPROVAL flow only (hold -> cart -> order paid ->
+ * ConfirmBooking). One cart line per booking item, the booking uuid on every line, and the order
  * that checkout produces carries `WooPaymentProvider::ORDER_UUID_META` - which is how
  * `OrderObserver` finds its way back to the booking when the order is paid.
  *
  * **Only a `pending` checkout hold may board.** An `awaiting_approval` booking is refused outright,
- * because section 6 is explicit that on the approval flow NO order exists until approval - a cart
+ * because on the approval flow NO order exists until approval - a cart
  * line would become an order at checkout, before any human said yes. An `awaiting_payment` booking
  * already HAS its one order (created by `ApproveBooking`) and pays through the emailed link;
  * boarding it would mint a second order for the same booking.
@@ -40,9 +40,9 @@ use Reservant\Rest\Input;
  * ANOTHER booking release that booking (the guest abandoned its checkout by starting a new one);
  * plain products are merely removed, and WooCommerce's own undo can restore them.
  *
- * **A removed cart line releases the whole booking** - the carve-out AGENTS.md section 6 lists
+ * **A removed cart line releases the whole booking** - the carve-out that sits
  * beside the order-death releases that live in `OrderObserver`. Whole booking, not one line:
- * cancellation granularity is the container (section 1), so removing one segment of a chain
+ * cancellation granularity is the container, so removing one segment of a chain
  * releases the booking and sweeps its sibling lines - a cart holding half a chain must never reach
  * checkout. The release is `CancelBooking` with the HELD statuses as a guard, the exact shape
  * `DELETE /holds/{uuid}` uses: walking away from a checkout is releasing a reservation, and if a
@@ -56,7 +56,7 @@ use Reservant\Rest\Input;
  * The way in is a front-channel link, `?reservant_checkout={uuid}&token={manage_token}`, handled at
  * `wp_loaded` like WooCommerce's own add-to-cart links - a normal page load, so the guest's WC
  * session and cart exist and the session cookie can still be set. The manage token is the guest's
- * only credential (AGENTS.md section 5) and rides in the URL exactly as it does on the manage page.
+ * only credential and rides in the URL exactly as it does on the manage page.
  * A missing booking and a wrong token produce one identical answer (a silent redirect home), so the
  * entry adds no booking-existence oracle.
  *
@@ -158,7 +158,7 @@ final class CartBridge {
 
 	/**
 	 * Whether this booking has any business in a WooCommerce cart at all - the "belongs in a cart"
-	 * rule of AGENTS.md section 6, stated once.
+	 * rule, stated once.
 	 *
 	 * Public and static for the `lineShape()` reason: two readers, one rule. `boardCart()` enforces
 	 * it at the door (a false answer is `not_boardable`), and `WooPaymentProvider::checkoutUrl()`
@@ -171,7 +171,7 @@ final class CartBridge {
 	 * - `online` only. A free or onsite booking is settled by `ConfirmBooking`, not by a checkout.
 	 * - The RESOLVED provider, not `wooCommerceActive()`: a site that filtered in a non-WC provider
 	 *   has said who takes NEW money, and boarding the WC cart would take it through WooCommerce
-	 *   anyway. With no provider at all this is false, which is the section 6 degrade - the booking
+	 *   anyway. With no provider at all this is false, which is the degrade-to-onsite rule - the booking
 	 *   simply confirms and nobody is sent anywhere.
 	 *
 	 * Deliberately says nothing about the hold deadline: whether a booking BELONGS in a cart is a
@@ -195,7 +195,7 @@ final class CartBridge {
 	 * beside its rewrite rule: a URL builder in another file is one more thing to remember when the
 	 * entry changes. The shape is that same magic link's - `home_url()` plus `add_query_arg`, the
 	 * manage token riding in the query string exactly as it does there - because it IS that
-	 * credential (AGENTS.md section 5), and the token's alphabet is URL-safe by construction
+	 * credential, and the token's alphabet is URL-safe by construction
 	 * (`ManageToken::issue()`).
 	 *
 	 * No rewrite rule and no permalink branch: `maybeEnter()` runs on `wp_loaded` for any front-end
@@ -374,8 +374,8 @@ final class CartBridge {
 
 	/**
 	 * A removed line releases its whole booking and sweeps the booking's other lines out of the
-	 * cart - half a chain must never reach checkout, and cancellation granularity is the container
-	 * (AGENTS.md section 1). The sweep re-fires this handler per sibling; the repeat releases are
+	 * cart - half a chain must never reach checkout, and cancellation granularity is the container.
+	 * The sweep re-fires this handler per sibling; the repeat releases are
 	 * absorbed by `release()` exactly like a repeat order-death delivery is by `OrderObserver`.
 	 *
 	 * @param mixed $cartItemKey the removed line's key

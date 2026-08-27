@@ -12,9 +12,8 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Rest\Input;
 
 /**
- * The no-login, one-click approve/reject link an approval-request email carries (AGENTS.md
- * "Approval holds": "Owner emails carry one-click signed approve/reject links so the decision
- * never requires a wp-admin login").
+ * The no-login, one-click approve/reject link an approval-request email carries, so the decision
+ * never requires a wp-admin login.
  *
  * Registered on both `admin_post_reservant_approval` and `admin_post_nopriv_reservant_approval` -
  * the common case is the second one, an owner or customer with no WordPress session at all.
@@ -34,7 +33,7 @@ final class ApprovalActionEndpoint {
 
 	/**
 	 * The three reasons `ApproveBooking`/`RejectBooking` refuse a still-pending booking
-	 * (AGENTS.md "Approval queue"; see also `Rest\Errors::KNOWN_REASONS`) - a stale replay, a
+	 * (see also `Rest\Errors::KNOWN_REASONS`) - a stale replay, a
 	 * rival decision that landed first, or a row that vanished from under the lock. Every other
 	 * `\RuntimeException` message is unexpected and must not be mistaken for one of these.
 	 *

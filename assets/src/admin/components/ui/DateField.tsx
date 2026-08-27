@@ -14,7 +14,7 @@ import { CaretIcon, useAnchoredPopover } from './popover';
  * the one convention never applied is the business's own. This control renders the site's own
  * `date_format` option instead (`siteFormats().date` - the Settings > General value, converted
  * once, in one place), so the date on this trigger reads exactly like the same date in the
- * Bookings list, the drawer, and wp-admin's own list tables. It opens a react-day-picker month
+ * Bookings list, the dialogs, and wp-admin's own list tables. It opens a react-day-picker month
  * grid instead of the browser's own sheet, styled entirely through the library's `classNames`
  * prop onto `_patterns.scss` classes. Its stylesheet is never imported: restyling shipped CSS
  * from the outside is the specificity fight `controls.tsx` exists to avoid.
@@ -41,9 +41,11 @@ import { CaretIcon, useAnchoredPopover } from './popover';
 /**
  * react-day-picker's internals, mapped onto this admin's own classes so the grid is styled by
  * `_patterns.scss` alongside every other pattern. Keys not named here keep the library's inert
- * `rdp-*` defaults, which style nothing because its stylesheet is not loaded.
+ * `rdp-*` defaults, which style nothing because its stylesheet is not loaded. Exported for the
+ * one other place a month grid renders - the booking wizard's inline date step - so both grids
+ * are the same grid.
  */
-const CAL_CLASSNAMES = {
+export const CAL_CLASSNAMES = {
 	root: 'rv-cal',
 	months: 'rv-cal__months',
 	month: 'rv-cal__month',
@@ -70,9 +72,10 @@ const CAL_CLASSNAMES = {
  * Parses a `yyyy-MM-dd` value into the calendar date it names, or `null` for anything else -
  * including shapes like `2026-02-31` that a bare `new Date()` would silently roll into March.
  * A value this cannot parse still renders verbatim on the trigger rather than crashing: the
- * field never rewrites a stored value it did not produce.
+ * field never rewrites a stored value it did not produce. Exported alongside `CAL_CLASSNAMES`
+ * for the booking wizard's inline grid - one parser for the one value shape.
  */
-function parseYmd( value: string ): Date | null {
+export function parseYmd( value: string ): Date | null {
 	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec( value );
 	if ( null === match ) {
 		return null;
@@ -148,7 +151,7 @@ export function DateField( {
 		}
 	}
 
-	// Escape closes the popover and nothing else. `stopPropagation` is what keeps the drawer or
+	// Escape closes the popover and nothing else. `stopPropagation` is what keeps the modal or
 	// modal this field sits inside from also closing on the same press: `Modal` listens for
 	// Escape on the document, and one press must peel back one layer.
 	function onKeyDown( event: React.KeyboardEvent< HTMLDivElement > ): void {
@@ -172,7 +175,7 @@ export function DateField( {
 				type="button"
 				value={ value }
 				ref={ trigger }
-				className={ [ 'rv-control', 'rv-control--time', 'rv-control--picker', error ? 'rv-control--invalid' : '' ]
+				className={ [ 'rv-control', 'rv-control--picker', error ? 'rv-control--invalid' : '' ]
 					.filter( Boolean )
 					.join( ' ' ) }
 				aria-haspopup="dialog"

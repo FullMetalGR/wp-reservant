@@ -212,8 +212,8 @@ describe( 'SettingsScreen license section - each state says its own thing', () =
 /**
  * The single most expensive thing this screen could get wrong is implying the site has stopped
  * working. It has not: an unlicensed site loses configuration WRITES and nothing else - every
- * public route, every read and the whole admin booking lifecycle stay open (AGENTS.md section 5,
- * `AdminGuard::configureSite()`). An owner who believes their bookings are down at 9am on a
+ * public route, every read and the whole admin booking lifecycle stay open
+ * (`AdminGuard::configureSite()`). An owner who believes their bookings are down at 9am on a
  * Saturday will do something drastic about it.
  */
 describe( 'SettingsScreen license section - what is actually frozen', () => {

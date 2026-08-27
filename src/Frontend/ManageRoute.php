@@ -42,8 +42,8 @@ use Reservant\Rest\Input;
  * byte-identical markup (for identical inputs), identical headers and timing, no redirect, never
  * the theme's 404 template. The uuid and token merely pass through to the client as `data-`
  * attributes (escaped by MountPoint); the REST routes (`Rest\Routes::guard()`) are the only
- * verifier, exactly as they are for every other transport. AGENTS.md treats the existence oracle
- * as a product-wide property; this page adds no new channel to it.
+ * verifier, exactly as they are for every other transport. The existence oracle
+ * is a product-wide property; this page adds no new channel to it.
  *
  * `dispatch()` runs at `template_redirect` priority 0: rendering and exiting there answers before
  * `redirect_canonical()` (priority 10) can rewrite the URL and before the template loader could

@@ -8,8 +8,8 @@ namespace Reservant\Frontend;
  * `<div class="reservant-widget">` looks like.
  *
  * Three surfaces render this node: the shortcodes (Shortcode), the block's render callback
- * (Block), and the magic-link manage route (plan Task 10). All three MUST delegate here, because
- * the Task 9 parity test - block output byte-identical to shortcode output - only guards against
+ * (Block), and the magic-link manage route (`ManageRoute`). All three MUST delegate here, because
+ * the parity test - block output byte-identical to shortcode output - only guards against
  * the surfaces drifting apart while there is exactly one renderer. A copied markup string would
  * turn that test into a tautology that passes while the copies diverge.
  *

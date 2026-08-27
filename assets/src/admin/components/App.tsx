@@ -8,8 +8,7 @@ import { ToastProvider } from './Toasts';
 import { rememberTheme, storedTheme, type Theme } from './ThemeToggle';
 import { BookingsScreen } from '../screens/BookingsScreen';
 import { CalendarScreen } from '../screens/CalendarScreen';
-import { EventsScreen } from '../screens/EventsScreen';
-import { ManualBookingDrawer } from '../screens/ManualBookingDrawer';
+import { ManualBookingModal } from '../screens/ManualBookingModal';
 import { MyCalendarScreen } from '../screens/MyCalendarScreen';
 import { SeatMapsScreen } from '../screens/SeatMapsScreen';
 import { ServicesScreen } from '../screens/ServicesScreen';
@@ -22,7 +21,7 @@ export interface HashRoute {
 }
 
 /**
- * Hash routing is detail-only (AGENTS.md P4 spec, "Screens and menu"): the screen is carried by the
+ * Hash routing is detail-only: the screen is carried by the
  * wp-admin page itself - one real page per menu slug, `data-screen` on the mount point set by
  * `AdminPage::render()` - so the hash never carries a screen of its own, only a detail id for that
  * same screen, e.g. `admin.php?page=reservant-bookings#/{uuid}`.
@@ -69,13 +68,19 @@ function renderScreen( route: HashRoute ): JSX.Element {
 		case 'bookings':
 			return <BookingsScreen id={ route.id } />;
 		case 'services':
-			return <ServicesScreen />;
+			// The id routes to a service's own page - an event's dates, an appointment's
+			// sections, or the `new-*` create forms.
+			return <ServicesScreen id={ route.id } />;
 		case 'staff':
-			return <StaffScreen />;
-		case 'events':
-			return <EventsScreen />;
+			// The id routes to a staff member's own page, or the `#/new` create form.
+			return <StaffScreen id={ route.id } />;
+		// No 'events' case: the Events menu entry left `AdminPage::NAV`, so no
+		// wp-admin page serves `data-screen="events"` any more - the occurrence surface lives on
+		// the event detail page under 'services'. A stale bookmark to the old slug never reaches
+		// this switch: WordPress itself refuses an unregistered admin page.
 		case 'seat-maps':
-			return <SeatMapsScreen />;
+			// The id routes to a seat map's own page, or the `#/new` create form.
+			return <SeatMapsScreen id={ route.id } />;
 		case 'settings':
 			return <SettingsScreen />;
 		default:
@@ -94,7 +99,15 @@ function isFlush( screen: string ): boolean {
 	return 'calendar' === screen || 'my-calendar' === screen;
 }
 
-function useHash(): string {
+/**
+ * The location hash as React state - plus the resync call the rail's own navigation needs.
+ * `pushState` never fires `hashchange`, so a client-side screen switch that drops the previous
+ * screen's detail hash from the URL would leave the STATE still carrying it, and the next screen
+ * would open on a detail id that belongs to the screen just left ("No service with this id" on a
+ * freshly opened catalog was exactly this). Everyone who moves the URL without a `hashchange`
+ * event calls `sync()`.
+ */
+function useHash(): { hash: string; sync: () => void } {
 	const [ hash, setHash ] = useState( window.location.hash );
 
 	useEffect( () => {
@@ -103,7 +116,7 @@ function useHash(): string {
 		return () => window.removeEventListener( 'hashchange', onHashChange );
 	}, [] );
 
-	return hash;
+	return { hash, sync: () => setHash( window.location.hash ) };
 }
 
 const queryClient = new QueryClient();
@@ -133,7 +146,7 @@ export function App( { screen, caps, screens }: AppProps ) {
 	const [ current, setCurrent ] = useState( screen );
 	const [ theme, setTheme ] = useState< Theme >( storedTheme );
 	const [ manualBookingOpen, setManualBookingOpen ] = useState( false );
-	const hash = useHash();
+	const { hash, sync: syncHash } = useHash();
 	const route = parseHash( current, hash );
 
 	useEffect( () => {
@@ -142,17 +155,21 @@ export function App( { screen, caps, screens }: AppProps ) {
 			if ( null !== next ) {
 				setCurrent( next );
 			}
+			// A back/forward step usually fires `hashchange` itself, but an entry that differs
+			// only in `page=` does not - resync so the state can never keep a dead detail open.
+			syncHash();
 		};
 		window.addEventListener( 'popstate', onPopState );
 		return () => window.removeEventListener( 'popstate', onPopState );
+		// `syncHash` is a fresh closure every render but only reads the live location, so the
+		// listener re-binds on `screens` alone.
 	}, [ screens ] );
 
 	const entry = screens.find( ( item ) => item.screen === route.screen );
 	const title = entry?.label ?? route.screen;
 
 	// The one action the shell itself owns. Hidden from a staff-only viewer, who holds no
-	// `reservant_manage_bookings`: "the SPA renders no action buttons for staff-role users"
-	// (AGENTS.md P4 spec).
+	// `reservant_manage_bookings`: the SPA renders no action buttons for staff-role users.
 	const canBook = caps.includes( 'reservant_manage_bookings' );
 
 	return (
@@ -165,8 +182,10 @@ export function App( { screen, caps, screens }: AppProps ) {
 							current={ route.screen }
 							theme={ theme }
 							onNavigate={ ( target ) => {
-								// The detail hash belongs to the screen being left, so it goes with it.
+								// The detail hash belongs to the screen being left, so it goes with it -
+								// and `pushState` fires no `hashchange`, so the state is resynced by hand.
 								window.history.pushState( {}, '', target.url );
+								syncHash();
 								setCurrent( target.screen );
 							} }
 							onThemeChange={ ( next ) => {
@@ -200,7 +219,7 @@ export function App( { screen, caps, screens }: AppProps ) {
 						</main>
 					</div>
 
-					{ manualBookingOpen && <ManualBookingDrawer onClose={ () => setManualBookingOpen( false ) } /> }
+					{ manualBookingOpen && <ManualBookingModal onClose={ () => setManualBookingOpen( false ) } /> }
 				</div>
 			</ToastProvider>
 		</QueryClientProvider>

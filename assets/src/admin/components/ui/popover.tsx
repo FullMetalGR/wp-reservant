@@ -26,7 +26,7 @@ export function CaretIcon() {
  * Pins an open popover to its trigger with viewport coordinates.
  *
  * The popover element stays in the field's own DOM (so the cascade, the theme attribute and the
- * one-class nesting all still apply) but is positioned `fixed`, because the drawer and modal
+ * one-class nesting all still apply) but is positioned `fixed`, because the modal
  * bodies scroll (`.rv-overlay__body { overflow: auto }`) and an absolutely-positioned popover
  * inside a scrolling body is clipped at its edge - it would open into a place the operator has
  * to scroll the form to see. Fixed positioning resolves against the viewport, and nothing in the
@@ -37,7 +37,7 @@ export function CaretIcon() {
  * of where the trigger currently sits, not styling - the look stays in `_patterns.scss`.
  *
  * Repositions on every scroll (capture phase, because element scrolls do not bubble - a bubbling
- * listener would never hear the drawer body) and on resize, and opens upward when the space
+ * listener would never hear the modal body) and on resize, and opens upward when the space
  * below the trigger has run out.
  */
 export function useAnchoredPopover(

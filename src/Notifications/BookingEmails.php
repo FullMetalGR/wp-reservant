@@ -10,7 +10,7 @@ use Reservant\Frontend\ManageRoute;
 use Reservant\Infrastructure\Db\BookingRepository;
 
 /**
- * The customer's email set (AGENTS.md section 9 item 7), beside `ApprovalEmails` and bound by the
+ * The customer's email set, beside `ApprovalEmails` and bound by the
  * same contract: every hook here fires AFTER the transition it announces has committed, so nothing
  * in this class may throw out of a listener - doing so converts a committed booking into the
  * caller's failure report. `Mailer::send()` never throws (its own contract), and the one statement
@@ -245,8 +245,8 @@ final class BookingEmails {
 	/**
 	 * One segment, in the SITE's timezone (`SiteTime`, this rule's Notifications-side home).
 	 *
-	 * Two whole sentences rather than one built from pieces: AGENTS.md section 7 forbids
-	 * concatenating translated fragments, and a translator handed "%1$s with %2$s" separately from
+	 * Two whole sentences rather than one built from pieces: concatenating translated
+	 * fragments is forbidden, and a translator handed "%1$s with %2$s" separately from
 	 * "%1$s on %2$s" cannot see which word order the pair needs.
 	 *
 	 * The times are the CUSTOMER-facing span, never the buffer-widened block range - the same rule
@@ -257,8 +257,21 @@ final class BookingEmails {
 	private static function itemLine( array $item ): string {
 		$service  = trim( (string) ( $item['service_name'] ?? '' ) );
 		$resource = trim( (string) ( $item['resource_name'] ?? '' ) );
+		$seat     = trim( (string) ( $item['seat_label'] ?? '' ) );
 		$when     = SiteTime::local( (string) ( $item['start_utc'] ?? '' ) );
 
+		// A claimed seat names itself; the customer picked it and the email must say it back. An
+		// event item never carries a staff member, so seat and resource are exclusive in practice
+		// and the seat sentence wins the branch.
+		if ( '' !== $seat ) {
+			return sprintf(
+				/* translators: 1: service name. 2: date and time, in the site's timezone. 3: the seat's name, e.g. A5. */
+				__( '%1$s on %2$s, seat %3$s', 'reservant' ),
+				$service,
+				$when,
+				$seat
+			);
+		}
 		if ( '' === $resource ) {
 			return sprintf(
 				/* translators: 1: service name. 2: date and time, in the site's timezone. */

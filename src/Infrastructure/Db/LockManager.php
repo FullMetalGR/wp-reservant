@@ -15,7 +15,7 @@ final class LockManager {
 	 * `$wpdb->query()` answers `false` on a DB-level failure and neither throws nor surfaces anything
 	 * while `WP_DEBUG` is off, so an unchecked acquisition returns normally and leaves the caller
 	 * believing it holds a lock it does not. Both MariaDB failures end in a committed write the
-	 * section 2.2 protocol was written to make impossible:
+	 * locked write protocol was written to make impossible:
 	 *
 	 *  - **1205, lock-wait timeout.** `innodb_rollback_on_timeout` is OFF by default, so only the
 	 *    STATEMENT is rolled back. The transaction stays open WITHOUT the lock and execution walks on

@@ -11,8 +11,8 @@ require_once $testsDir . '/includes/functions.php';
 
 tests_add_filter( 'muplugins_loaded', static function (): void {
 	require dirname( __DIR__, 2 ) . '/reservant.php';
-	// Action Scheduler must never actually run its queue in this suite (AGENTS.md Task 8 brief:
-	// "do NOT try to run the AS queue runner" - only schedule actions and invoke job callbacks
+	// Action Scheduler must never actually run its queue in this suite (do NOT try to run the
+	// AS queue runner - only schedule actions and invoke job callbacks
 	// synchronously). Its own async runner dispatches a loopback HTTP request from a `shutdown`
 	// hook whenever it sees a due action; this is the official extension point to suppress that,
 	// so a test process can never trigger a real, possibly-hanging network round trip. Production
@@ -20,7 +20,7 @@ tests_add_filter( 'muplugins_loaded', static function (): void {
 	// this optimization.
 	add_filter( 'action_scheduler_allow_async_request_runner', '__return_false' );
 
-	// WooCommerce, for the bridge suite (AGENTS.md section 6, P7). The WordPress test framework
+	// WooCommerce, for the bridge suite. The WordPress test framework
 	// activates NOTHING - it loads exactly what this file requires - so a plugin being "active" in
 	// the container's database is invisible here, and `class_exists( 'WooCommerce' )` would be false
 	// throughout a suite whose whole subject is what happens when it is true.

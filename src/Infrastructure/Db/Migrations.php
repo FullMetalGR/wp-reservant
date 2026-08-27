@@ -3,6 +3,8 @@ declare( strict_types=1 );
 
 namespace Reservant\Infrastructure\Db;
 
+use Reservant\Domain\Seating\SeatMapLayout;
+
 /** Versioned schema. All datetimes UTC. All money integer minor units. InnoDB required. */
 final class Migrations {
 
@@ -15,6 +17,7 @@ final class Migrations {
 			'reservant_availability_rules',
 			'reservant_availability_exceptions',
 			'reservant_seat_maps',
+			'reservant_seat_map_zones',
 			'reservant_seats',
 			'reservant_occurrences',
 			'reservant_resource_days',
@@ -101,17 +104,28 @@ final class Migrations {
 			"CREATE TABLE {$p}reservant_seat_maps (
 				id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
 				name VARCHAR(190) NOT NULL,
-				spec TEXT NOT NULL,
+				grid_rows SMALLINT(5) UNSIGNED NOT NULL DEFAULT 1,
+				grid_cols SMALLINT(5) UNSIGNED NOT NULL DEFAULT 1,
 				PRIMARY KEY  (id)
+			) $charset",
+			"CREATE TABLE {$p}reservant_seat_map_zones (
+				id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+				seat_map_id BIGINT(20) UNSIGNED NOT NULL,
+				name VARCHAR(60) NOT NULL,
+				palette_slot TINYINT(3) UNSIGNED NOT NULL DEFAULT 0,
+				kind VARCHAR(7) NOT NULL DEFAULT 'flat',
+				amount INT(10) UNSIGNED NOT NULL DEFAULT 0,
+				PRIMARY KEY  (id),
+				KEY seat_map (seat_map_id)
 			) $charset",
 			"CREATE TABLE {$p}reservant_seats (
 				id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
 				seat_map_id BIGINT(20) UNSIGNED NOT NULL,
-				row_label VARCHAR(8) NOT NULL,
-				seat_label VARCHAR(8) NOT NULL,
+				seat_label VARCHAR(32) NOT NULL,
+				named TINYINT(1) NOT NULL DEFAULT 0,
 				sort_row SMALLINT(5) UNSIGNED NOT NULL,
 				sort_col SMALLINT(5) UNSIGNED NOT NULL,
-				kind VARCHAR(10) NOT NULL DEFAULT 'seat',
+				zone_id BIGINT(20) UNSIGNED NULL,
 				PRIMARY KEY  (id),
 				KEY seat_map (seat_map_id, sort_row, sort_col)
 			) $charset",
@@ -200,14 +214,88 @@ final class Migrations {
 		foreach ( $schemas as $sql ) {
 			dbDelta( $sql );
 		}
+
+		self::convertSeatMapSpecs( $wpdb );
 		// Capability grants are `Admin\Capabilities::sync()`'s job, never duplicated here: both
 		// `Plugin::boot()`'s upgrade-trigger path and `Plugin::activate()` call `Migrations::run()`
-		// immediately followed by `Capabilities::sync()` (which grants the full set - AGENTS.md
-		// section 7's four caps, never `manage_options` - to `administrator`, a superset of what a
+		// immediately followed by `Capabilities::sync()` (which grants the full set - all
+		// four Reservant caps, never `manage_options` - to `administrator`, a superset of what a
 		// former, now-removed `grantCapabilities()` here duplicated for one cap only). A caller
 		// that runs `Migrations::run()` on its own (`ReservantTestCase::set_up()`, every test) never
 		// needs to re-grant anything either: the SAME upgrade-trigger path already ran once, process
 		// -wide, the first time the plugin bootstrapped in that process.
+		// Every site gets the one implicit staff member, entitled to the staff addon
+		// or not, because the engine must not learn what a site has bought - see `ImplicitResource`.
+		// Here rather than in `Plugin::boot()` so the row arrives with the table it lives in, and so
+		// `Plugin::activate()`'s path gets it too without naming it twice. Idempotent, so the repeat
+		// calls this method already takes cost one option read.
+		ImplicitResource::ensure( $wpdb );
+
 		update_option( 'reservant_db_version', defined( 'RESERVANT_VERSION' ) ? RESERVANT_VERSION : '' );
+	}
+
+	/**
+	 * The one-time conversion from the text-spec era to the grid: gated on a schema probe (does
+	 * `seat_maps.spec` still exist), never on a version string, so a fresh install skips it and a
+	 * rerun is a no-op. It runs AFTER dbDelta because dbDelta adds the new columns this writes
+	 * into and never drops the old ones this reads from.
+	 *
+	 * No seat id and no label changes: aisle rows stop being rows (an inactive tile is absence),
+	 * dimensions derive from the surviving coordinates, and a stored label the auto rule cannot
+	 * reproduce (a numeric-row map's "101") becomes an override via `named = 1`. Dimensions are
+	 * stored as found even when a legacy map exceeds the editor's 26x40 caps - the editor
+	 * renders such a map and refuses only to grow it.
+	 */
+	private static function convertSeatMapSpecs( \wpdb $db ): void {
+		$p = $db->prefix;
+
+		$legacy = $db->get_col( "SHOW COLUMNS FROM {$p}reservant_seat_maps LIKE 'spec'" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		if ( array() === $legacy ) {
+			return;
+		}
+
+		$db->query( "DELETE FROM {$p}reservant_seats WHERE kind <> 'seat'" ); // phpcs:ignore WordPress.DB.PreparedSQL
+
+		$db->query(
+			"UPDATE {$p}reservant_seat_maps m
+			 SET grid_rows = COALESCE( (SELECT MAX(sort_row) + 1 FROM {$p}reservant_seats s WHERE s.seat_map_id = m.id), 1 ),
+			     grid_cols = COALESCE( (SELECT MAX(sort_col) + 1 FROM {$p}reservant_seats s WHERE s.seat_map_id = m.id), 1 )" // phpcs:ignore WordPress.DB.PreparedSQL
+		);
+
+		$mapIds = array_map( 'intval', $db->get_col( "SELECT id FROM {$p}reservant_seat_maps" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		foreach ( $mapIds as $mapId ) {
+			$rows = $db->get_results(
+				$db->prepare(
+					"SELECT id, seat_label, sort_row, sort_col FROM {$p}reservant_seats WHERE seat_map_id = %d ORDER BY sort_row, sort_col", // phpcs:ignore WordPress.DB.PreparedSQL
+					$mapId
+				),
+				ARRAY_A
+			);
+			if ( array() === $rows || null === $rows ) {
+				continue;
+			}
+			$auto     = SeatMapLayout::autoLabels(
+				array_map(
+					static fn ( array $row ): array => array(
+						'row' => (int) $row['sort_row'],
+						'col' => (int) $row['sort_col'],
+					),
+					$rows
+				)
+			);
+			$override = array();
+			foreach ( $rows as $index => $row ) {
+				if ( (string) $row['seat_label'] !== $auto[ $index ] ) {
+					$override[] = (int) $row['id'];
+				}
+			}
+			if ( array() !== $override ) {
+				$in = implode( ',', $override );
+				$db->query( "UPDATE {$p}reservant_seats SET named = 1 WHERE id IN ({$in})" ); // phpcs:ignore WordPress.DB.PreparedSQL
+			}
+		}
+
+		$db->query( "ALTER TABLE {$p}reservant_seat_maps DROP COLUMN spec" ); // phpcs:ignore WordPress.DB.PreparedSQL
+		$db->query( "ALTER TABLE {$p}reservant_seats DROP COLUMN row_label, DROP COLUMN kind" ); // phpcs:ignore WordPress.DB.PreparedSQL
 	}
 }

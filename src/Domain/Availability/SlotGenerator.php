@@ -24,7 +24,7 @@ final class SlotGenerator {
 	 * @param array<int, list<AvailabilityRule>>                                     $rulesByResource
 	 * @param array<int, list<AvailabilityException>>                                $exceptionsByResource
 	 * @param array<int, list<array{\DateTimeImmutable,\DateTimeImmutable}>>         $busyByResource
-	 * @param bool $ignoreWindow Admin relaxation (AGENTS.md Task 6/10): skip the lead-time/horizon
+	 * @param bool $ignoreWindow Admin relaxation: skip the lead-time/horizon
 	 *                           clamps derived from `$nowUtc` ONLY - `$fromUtc`/`$toUtc` (the
 	 *                           caller's requested window) still bound the result. Mirrors
 	 *                           `HoldBooking`'s `admin` flag exactly, including allowing starts
@@ -110,7 +110,7 @@ final class SlotGenerator {
 		return $cache[ $key ];
 	}
 
-	/** Round duration/processing/buffers UP to the granularity (AGENTS.md section 10). */
+	/** Round duration/processing/buffers UP to the granularity. */
 	private static function aligned( ChainSegment $s, int $granularity ): ChainSegment {
 		$up = static fn ( int $m ): int => (int) ( ceil( $m / $granularity ) * $granularity );
 		return new ChainSegment(

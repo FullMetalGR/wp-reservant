@@ -24,7 +24,7 @@ use Reservant\Licensing\LicenseStatus;
  * the DTO rather than through the record.
  *
  * Timestamps are `Y-m-d H:i:s` in UTC, the same wire form every other date takes on this namespace
- * (AGENTS.md section 7: UTC in the DB, converted at the edges), and NULL rather than an empty
+ * (UTC in the DB, converted at the edges), and NULL rather than an empty
  * string when there is nothing to show. `grace_ends_at` is non-null only in `Grace` - a deadline
  * left on screen outside the grace window reads as a threat that is not real.
  */

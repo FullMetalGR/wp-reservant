@@ -11,9 +11,9 @@ use Reservant\Infrastructure\Db\ResourceDayRepository;
 use Reservant\Infrastructure\Db\TransactionRunner;
 
 /**
- * Re-validation under lock at every door into payment (AGENTS.md section 6: "The hold TTL is the
- * authority, not the cart and not the payment link. A cart or link that outlives its hold loses the
- * slot; checkout must re-validate under lock and fail loudly rather than silently overbook").
+ * Re-validation under lock at every door into payment. The hold TTL is the authority, not the cart
+ * and not the payment link. A cart or link that outlives its hold loses the slot; checkout must
+ * re-validate under lock and fail loudly rather than silently overbook.
  *
  * There are two doors and each exists twice, so four hooks:
  *
@@ -217,7 +217,7 @@ final class CheckoutGuard {
 		/** @var list<array<string, mixed>> $plannedItems */
 		$plannedItems = $booking['items'];
 		$keys         = LockKey::forItems( $plannedItems );
-		// Mutex rows must exist before the transaction opens (section 2.2). The hold created them;
+		// Mutex rows must exist before the transaction opens. The hold created them;
 		// ensure() is the protocol's own idempotent guarantee that they still do.
 		$this->resourceDays->ensure( $keys );
 

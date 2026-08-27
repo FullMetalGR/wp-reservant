@@ -10,7 +10,7 @@ namespace Reservant;
  * missing key), `update()` validates a partial change, persists it, and hands back the new state.
  * `checkout_ttl_min` is the live default consumed by HoldBooking's checkout hold. `approval_ttl_hours`
  * is the site-wide fallback behind a service's own `approval_hold_hours` column, which always wins
- * when set - see AGENTS.md section 2.3. `payment_ttl_hours` is the payment-link window: how long an
+ * when set. `payment_ttl_hours` is the payment-link window: how long an
  * approved `online` booking stays `awaiting_payment` before the sweeper reclaims the slot
  * (`ApproveBooking` writes it into `hold_expires_at` when the approval lands).
  */

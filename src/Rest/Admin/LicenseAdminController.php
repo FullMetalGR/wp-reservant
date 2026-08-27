@@ -8,7 +8,7 @@ use Reservant\Licensing\Providers;
 use Reservant\Rest\Input;
 
 /**
- * `reservant/v1/admin/license` (AGENTS.md section 5): read the license, activate a key, deactivate.
+ * `reservant/v1/admin/license`: read the license, activate a key, deactivate.
  *
  * **These three routes are gated on the capability alone and NEVER on the license.** They are the
  * way back: a site whose license has lapsed reaches `configureSite()`'s refusal on every

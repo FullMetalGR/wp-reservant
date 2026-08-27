@@ -4,7 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Cli;
 
 use Reservant\Domain\Availability\AvailabilityRule;
-use Reservant\Domain\Seating\SeatMapSpec;
+use Reservant\Domain\Seating\SeatMapLayout;
 use Reservant\Infrastructure\Db\AvailabilityRepository;
 use Reservant\Infrastructure\Db\OccurrenceRepository;
 use Reservant\Infrastructure\Db\ResourceRepository;
@@ -23,7 +23,32 @@ final class FixtureCommand {
 	private const OPTION = 'reservant_fixture_ids';
 	/** Comfortably inside the default 60-day horizon, comfortably outside any lead time. */
 	private const EVENT_DAYS_AHEAD = 30;
-	private const GRID_SPEC        = 'rows A-B, 4 per row';
+
+	/**
+	 * The demo hall: two rows of four, no zones - the same grid the old "rows A-B, 4 per row"
+	 * spec produced, now spelled as the layout the grid editor sends.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function gridLayout(): array {
+		$seats = array();
+		for ( $row = 0; $row < 2; $row++ ) {
+			for ( $col = 0; $col < 4; $col++ ) {
+				$seats[] = array(
+					'row' => $row,
+					'col' => $col,
+				);
+			}
+		}
+		return array(
+			'grid'  => array(
+				'rows' => 2,
+				'cols' => 4,
+			),
+			'zones' => array(),
+			'seats' => $seats,
+		);
+	}
 
 	/**
 	 * Seed (or re-emit) the demo dataset.
@@ -160,22 +185,17 @@ final class FixtureCommand {
 			)
 		);
 
-		$spec  = SeatMapSpec::parse( self::GRID_SPEC );
-		$mapId = $seatMaps->insert( 'Grid hall', self::GRID_SPEC );
-		$cells = $spec->seats();
-		// Only claimable cells go on the wire: aisles are geometry, and a script that fed one to
-		// POST /holds would get `bad_seat` for its trouble.
-		$seatIds = array();
-		foreach ( $seatMaps->insertSeats( $mapId, $cells ) as $index => $seatId ) {
-			if ( 'seat' === $cells[ $index ]->kind ) {
-				$seatIds[] = $seatId;
-			}
-		}
+		$layout = SeatMapLayout::fromPayload( self::gridLayout() );
+		$mapId  = $seatMaps->insert( 'Grid hall', $layout->gridRows, $layout->gridCols );
+		$zones  = $seatMaps->insertZones( $mapId, $layout->zones );
+		// Every stored row is claimable since the grid editor landed - an aisle is an absent
+		// tile, so the whole id list goes on the wire.
+		$seatIds  = $seatMaps->insertSeats( $mapId, $layout->seats, $zones );
 		$gridShow = $services->insert(
 			array(
 				'name'         => 'GridShow',
 				'type'         => 'event',
-				'capacity'     => $spec->capacity(),
+				'capacity'     => $layout->capacity(),
 				'seat_map_id'  => $mapId,
 				'price_minor'  => 1000,
 				'currency'     => 'EUR',
@@ -187,7 +207,7 @@ final class FixtureCommand {
 				'service_id' => $gridShow,
 				'start_utc'  => self::eventStart()->format( 'Y-m-d H:i:s' ),
 				'end_utc'    => self::eventStart()->modify( '+2 hours' )->format( 'Y-m-d H:i:s' ),
-				'capacity'   => $spec->capacity(),
+				'capacity'   => $layout->capacity(),
 			)
 		);
 

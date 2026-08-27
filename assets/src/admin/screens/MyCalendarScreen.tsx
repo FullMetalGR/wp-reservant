@@ -36,35 +36,38 @@ export function MyCalendarScreen() {
 	const step = 'day' === view ? 1 : 7;
 
 	// A labelled `<section>` for the same reason as `CalendarScreen`: the date title is the
-	// accessible name of the region, not decoration. No `filter` slot here - the toolbar's right
-	// group holds just the view toggle, and the layout is built to stand that way.
+	// accessible name of the region, not decoration. The same card as that screen wraps the
+	// toolbar and grid, with no filter slot and no legend - every block here is the viewer's own,
+	// so there is no second staff colour for a legend to tell apart.
 	return (
 		<section className="rv-calendar-screen" aria-labelledby={ titleId }>
-			<div className="rv-calendar-toolbar">
-				<CalendarNav
-					view={ view }
-					date={ date }
-					titleId={ titleId }
-					onChangeView={ setView }
-					onNavigate={ ( direction ) => setDate( ( current ) => addDays( current, direction * step ) ) }
-					onToday={ () => setDate( siteNow( timezone ) ) }
-				/>
-			</div>
-
 			{ calendarQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load your calendar.', 'reservant' ) }
 				</Notice>
 			) }
 
-			<ReservantCalendar
-				events={ events }
-				view={ view }
-				date={ date }
-				staffFilter="all"
-				readOnly
-				onSelectEvent={ setSelected }
-			/>
+			<div className="rv-panel rv-calendar-card">
+				<div className="rv-calendar-toolbar">
+					<CalendarNav
+						view={ view }
+						date={ date }
+						titleId={ titleId }
+						onChangeView={ setView }
+						onNavigate={ ( direction ) => setDate( ( current ) => addDays( current, direction * step ) ) }
+						onToday={ () => setDate( siteNow( timezone ) ) }
+					/>
+				</div>
+
+				<ReservantCalendar
+					events={ events }
+					view={ view }
+					date={ date }
+					staffFilter="all"
+					readOnly
+					onSelectEvent={ setSelected }
+				/>
+			</div>
 
 			{ null !== selected && (
 				<Notice status="info" onRemove={ () => setSelected( null ) }>

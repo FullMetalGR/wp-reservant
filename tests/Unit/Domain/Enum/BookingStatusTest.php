@@ -9,7 +9,7 @@ use Reservant\Domain\Enum\HoldClass;
 
 final class BookingStatusTest extends TestCase {
 
-	/** Full transition matrix from AGENTS.md section 2.3. Everything not listed is forbidden. */
+	/** The full allowed transition matrix. Everything not listed is forbidden. */
 	private const ALLOWED = array(
 		'pending'           => array( 'confirmed', 'cancelled', 'expired' ),
 		'awaiting_approval' => array( 'awaiting_payment', 'confirmed', 'rejected', 'cancelled', 'expired' ),

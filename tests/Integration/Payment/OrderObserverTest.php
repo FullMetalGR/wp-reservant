@@ -119,7 +119,7 @@ final class OrderObserverTest extends ReservantTestCase {
 	}
 
 	/**
-	 * The hold TTL is the authority, not the payment (AGENTS.md section 6): money landing on a
+	 * The hold TTL is the authority, not the payment: money landing on a
 	 * lapsed hold must NOT seat the customer over whoever holds the slot now - and it must not be
 	 * silent either, because that customer has now paid for a slot they do not hold. This is the
 	 * boundary between the benign refusals the observer absorbs and the ones it reports.

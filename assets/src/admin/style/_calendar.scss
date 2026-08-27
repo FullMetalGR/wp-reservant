@@ -27,30 +27,42 @@
 // It lives here rather than in `_patterns.scss` because nothing else uses it: the calendar is the
 // one screen that fills the viewport and scrolls its own grid instead of scrolling the page.
 // -----------------------------------------------------------------------------
+// The screen carries the canvas padding itself. It opts out of `.rv-screen`'s padded scroll
+// (`--flush`) to own its scrolling, so without this its cards would sit flush against the
+// viewport edges that every other screen keeps clear.
 .rv-calendar-screen {
 	display: flex;
 	flex: 1;
 	flex-direction: column;
+	gap: s.space(6);
 	min-height: 0;
+	padding: s.space(7);
 }
 
-// One toolbar, two groups pushed to opposite ends: WHERE you are on the left (date nav and the
-// title it changes), HOW you see it on the right (view toggle, and the staff filter where the
-// screen has one). `space-between` still reads right when the right group is only the toggle -
-// `MyCalendarScreen` has no filter to slot in.
+// The t08 prototype's calendar card: toolbar, grid and legend as ONE panel on the canvas, with
+// the labelled filter bar a separate panel above it. `.rv-panel` (on the same element) paints the
+// frame; this class only teaches the panel to fill the screen's remaining height and hand it to
+// the grid, and clips the grid's square corners to the panel's radius.
+.rv-calendar-card {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+}
+
+// One toolbar, two groups pushed to opposite ends: view toggle, date nav and the title on the
+// left, the type filter on the right where the screen slots one in. `space-between` still reads
+// right with the right group absent - `MyCalendarScreen` has no filter to slot in.
 .rv-calendar-toolbar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: flex-end;
 	justify-content: space-between;
 	gap: s.space(5) s.space(7);
-	padding: s.space(5) s.space(7);
+	padding: s.space(5) s.space(6);
 	border-bottom: 1px solid var(--rv-line);
-
-	// The staff filter is one control in a row of buttons, not a form field spanning the window.
-	.rv-field {
-		width: 220px;
-	}
+	background: var(--rv-surface);
 }
 
 .rv-cal-toolbar__group {
@@ -73,10 +85,46 @@
 	letter-spacing: -.01em;
 }
 
+// The colour key strip along the card's bottom edge (`CalendarLegend`, which also decides WHETHER
+// it renders - nothing here hides it). Sunk like the heading row, so the card closes the way it
+// opened and the key reads as apparatus rather than another row of data. The margin reset is for
+// wp-admin's own list styles; the swatch is sized in em so it stays a text-height square against
+// the label beside it, whatever the type scale says.
+.rv-cal-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: s.space(3) s.space(6);
+	margin: 0;
+	padding: s.space(4) s.space(6);
+	border-top: 1px solid var(--rv-line);
+	background: var(--rv-surface-sunk);
+	color: var(--rv-text-dim);
+	font-size: s.text(xs);
+	list-style: none;
+}
+
+.rv-cal-legend__entry {
+	display: inline-flex;
+	align-items: center;
+	gap: s.space(3);
+	margin: 0;
+}
+
+.rv-cal-legend__swatch {
+	flex: none;
+	width: 1em;
+	height: 1em;
+	border-radius: s.radius(sm);
+}
+
 .reservant-admin {
 
+	// A flex child of the card rather than the old `height: 100%`: the card also holds the
+	// toolbar above and the legend below, so the grid takes what is LEFT, and `min-height: 0`
+	// lets it shrink to scroll instead of pushing the legend off screen.
 	.rbc-calendar {
-		height: 100%;
+		flex: 1;
+		min-height: 0;
 		font-size: s.text(base);
 	}
 
@@ -92,8 +140,12 @@
 		border-color: var(--rv-line);
 	}
 
+	// No frame of its own anymore: `.rv-calendar-card` draws the border and radius around the
+	// whole toolbar-grid-legend stack, and a second border here would double it. The surface is
+	// still painted explicitly - `.rv-main` is the tinted canvas, and both the week and the day
+	// view read as part of the card only because this element says so itself.
 	.rbc-time-view {
-		border-radius: s.radius(md);
+		border: 0;
 		background: var(--rv-surface);
 	}
 
@@ -113,13 +165,24 @@
 	// -------------------------------------------------------------------------
 	// Day headings and the time gutter
 	// -------------------------------------------------------------------------
+	// Day headings the way the t08 prototype draws them: uppercase column heads on the sunk
+	// surface, the same treatment every table head in the admin gets, so the grid reads as the
+	// table it is. The heading is a LABEL over a column of blocks, not content, and dimming it
+	// keeps the blocks the loudest thing on the screen.
 	.rbc-header {
 		padding: s.space(4) s.space(5);
 		border-bottom-color: var(--rv-line-strong);
-		color: var(--rv-text);
-		font-size: s.text(sm);
+		background: var(--rv-surface-sunk);
+		color: var(--rv-text-dim);
+		font-size: s.text(xs);
 		font-weight: s.weight(semi);
-		letter-spacing: -.01em;
+		letter-spacing: s.$tracking-caps;
+		text-transform: uppercase;
+	}
+
+	// The corner over the gutter joins the heading row's ground, or it floats as a white notch.
+	.rbc-time-header-gutter {
+		background: var(--rv-surface-sunk);
 	}
 
 	// Times are figures in a column: mono, tabular, so the whole gutter aligns.
@@ -173,6 +236,22 @@
 		border: none;
 		border-radius: s.radius(sm);
 		font-size: s.text(sm);
+		line-height: s.leading(tight);
+	}
+
+	// The two library rules that TIE with the overrides above instead of losing to them: the
+	// time-grid variants `.rbc-day-slot .rbc-event` (a blue border) and `.rbc-day-slot
+	// .rbc-event-content` (`line-height: 1`) are two classes deep, the same specificity as
+	// `.reservant-admin .rbc-event`, so which side wins is decided by stylesheet load order -
+	// exactly the coin flip rule 1 of this file's header exists to rule out. Carrying the
+	// container class settles both on specificity. The line-height one is what squeezed the
+	// chip's two lines onto 12px boxes with clipped descenders; `1` reaches the label by
+	// declaration on its parent, so inheriting tight from `.rbc-event` never happens.
+	.rbc-day-slot .rbc-event {
+		border: none;
+	}
+
+	.rbc-day-slot .rbc-event-content {
 		line-height: s.leading(tight);
 	}
 
@@ -231,10 +310,27 @@
 		font-weight: s.weight(semi);
 	}
 
-	// The time is a figure like every other time in the admin, so it keeps the mono face. The
-	// .85 opacity is measured, not guessed: `contrast.test.ts` checks the faded ink against every
-	// tinted fill in both themes and the worst pairing still clears AA with room to spare.
+	// The time is a figure like every other time in the admin, so it keeps the mono face, and it
+	// never wraps: in a narrow column a wrapped range turns into a dangling `- 10:00` that reads
+	// as a second event. `EventContent` already withholds this line from blocks too short to hold
+	// it, so overflow can only be horizontal. The .85 opacity is measured, not guessed:
+	// `contrast.test.ts` checks the faded ink against every tinted fill in both themes and the
+	// worst pairing still clears AA with room to spare.
 	.rv-cal-event__time {
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		opacity: .85;
+	}
+
+	// The occurrence's booked/capacity figure, pinned to the title line's right edge (the t08
+	// prototype's corner count). A figure like the time line - mono, tabular - and `flex: none`
+	// plus the margin keep it whole while the TITLE is what ellipsises on a narrow block: the
+	// count is the one number an operator scans the grid for.
+	.rv-cal-event__count {
+		flex: none;
+		margin-left: auto;
 		font-family: #{s.$font-mono};
 		font-size: s.text(xs);
 		font-variant-numeric: tabular-nums;

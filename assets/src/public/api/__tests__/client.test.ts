@@ -123,6 +123,7 @@ const SERVICES_FIXTURE: PublicService[] = [
 		price_minor: 4500,
 		currency: 'EUR',
 		requires_approval: false,
+		seat_mapped: false,
 		resources: [ { id: 7, name: 'Alex' } ],
 	},
 ];

@@ -8,7 +8,7 @@ use Reservant\Application\SlotConflict;
 /**
  * The one place Application failures become HTTP.
  *
- * `SlotConflict` is a normal outcome, not a bug (AGENTS.md section 2.2): the availability endpoint is
+ * `SlotConflict` is a normal outcome, not a bug: the availability endpoint is
  * advisory and the hold endpoint is the authority, so `409 Conflict` is an expected answer. The
  * machine-readable `reason` is the message - clients switch on it - and a translated sentence rides
  * along in `data.detail` for anything that renders the error directly.
@@ -56,13 +56,26 @@ final class Errors {
 		// nothing happened at all and the request is worth repeating verbatim. Folding the two together
 		// made `Admin\ApprovalActionEndpoint` render a busy lock as "may already have been handled".
 		'lock_unavailable',
+		// Not a conflict and not a validation failure: the site never bought the feature.
+		'feature_required',
 		// Lifecycle - ApproveBooking, RejectBooking.
 		'not_approvable',
 		// Lifecycle - MarkBookingOutcome.
 		'bad_outcome',
-		// Lifecycle - the admin catalog's delete guard (Task 11), thrown when a service or resource is
+		// Lifecycle - the admin catalog's delete guard, thrown when a service or resource is
 		// still named by a booking item and deletion is refused in favour of deactivation.
 		'referenced',
+		// Lifecycle - ServicesAdminController::update()'s seating-switch guard: an event with
+		// live bookings may not move between a seat map and plain capacity, in
+		// either direction. Deliberately not `referenced`: its sentence talks about deleting, and
+		// nobody here is deleting anything - the same 409, its own true sentence.
+		'seating_locked',
+		// Lifecycle - ServicesAdminController::update()'s type-switch guard, the sibling of the one
+		// above. A service with live bookings may not change `type` in either direction: event to
+		// appointment strands its occurrences and every item claiming a place on them, and appointment
+		// to event strands items holding a resource on a service that no longer generates slots. Its
+		// own reason rather than `seating_locked`, whose sentence talks about seating.
+		'type_locked',
 	);
 
 	/**
@@ -149,6 +162,26 @@ final class Errors {
 		);
 	}
 
+	/**
+	 * The site is not licensed for what this request asked for - 403, never 404.
+	 *
+	 * The route genuinely exists and the owner asking can see it in their own admin, so a 404 would
+	 * be telling an administrator their endpoint had vanished. The PUBLIC side refuses the same
+	 * thing with `notFound()` instead, and the difference is the audience rather than the mechanism:
+	 * a customer cannot tell an unlicensed event from a deleted one, and what the site bought is not
+	 * their business.
+	 */
+	public static function featureRequired(): \WP_Error {
+		return new \WP_Error(
+			'reservant_feature_required',
+			'feature_required',
+			array(
+				'status' => 403,
+				'detail' => self::detail( 'feature_required' ),
+			)
+		);
+	}
+
 	public static function badRequest( string $detail ): \WP_Error {
 		return new \WP_Error(
 			'rest_invalid_param',
@@ -161,7 +194,7 @@ final class Errors {
 	}
 
 	/**
-	 * A human sentence per machine reason - the widget may show it verbatim (AGENTS.md section 7).
+	 * A human sentence per machine reason - the widget may show it verbatim.
 	 *
 	 * **Every entry in `KNOWN_REASONS` must have an arm here**, and `ErrorsExhaustivenessTest`
 	 * enforces it rather than leaving the two lists to hand-synchronisation. They had already drifted:
@@ -199,7 +232,10 @@ final class Errors {
 			'not_approvable'          => __( 'This booking can no longer be approved or rejected.', 'reservant' ),
 			'bad_outcome'             => __( 'That outcome is not recognised.', 'reservant' ),
 			'referenced'              => __( 'This item is still used by existing bookings. Deactivate it instead of deleting it.', 'reservant' ),
+			'seating_locked'          => __( 'This event already has bookings, so its seating cannot be switched.', 'reservant' ),
+			'type_locked'             => __( 'This service already has bookings, so its type cannot be changed.', 'reservant' ),
 			'lock_unavailable'        => __( 'The system was busy. Please try again.', 'reservant' ),
+			'feature_required'        => __( 'Your license does not include that. Check Reservant -> Settings.', 'reservant' ),
 			default                   => __( 'That request could not be completed.', 'reservant' ),
 		};
 	}

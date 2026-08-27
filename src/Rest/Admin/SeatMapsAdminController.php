@@ -3,8 +3,9 @@ declare( strict_types=1 );
 
 namespace Reservant\Rest\Admin;
 
-use Reservant\Domain\Seating\SeatMapSpec;
-use Reservant\Domain\Seating\SpecParseError;
+use Reservant\Domain\Seating\LayoutError;
+use Reservant\Domain\Seating\SeatMapLayout;
+use Reservant\Infrastructure\Db\OccurrenceRepository;
 use Reservant\Infrastructure\Db\SeatMapRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Infrastructure\Db\TransactionRunner;
@@ -12,9 +13,10 @@ use Reservant\Rest\Errors;
 use Reservant\Rest\Input;
 
 /**
- * `reservant/v1/admin/seat-maps` CRUD (Task 12): the v1.2 grid builder - a text spec
- * ("rows A-J, 12 per row, aisle after 6"), parsed by `SeatMapSpec::parse()` into row-major seat
- * rows, never a drag-and-drop canvas (AGENTS.md section 9).
+ * `reservant/v1/admin/seat-maps` CRUD: the grid editor's write path. The body is a structured
+ * layout - grid dimensions, zones, seats - validated by `SeatMapLayout::fromPayload()`; the text
+ * spec ("rows A-J, 12 per row, aisle after 6") and its parser are gone, overruled with the "no
+ * visual canvas editor" non-goal itself.
  *
  * Unlike an occurrence's soft cancel, DELETE here is a genuine physical delete of the map and every
  * one of its seats: an unclaimed map has no booking history pointing at it, so there is nothing to
@@ -23,20 +25,20 @@ use Reservant\Rest\Input;
  * PUT is guarded by `SeatMapRepository::hasClaims()` alone - refused with 409 `referenced` the
  * moment any seat on the map is claimed by an active booking, whether or not that claim belongs to
  * the occurrence the caller happens to be thinking about: a map is a reusable template across every
- * occurrence of its seat-mapped service (AGENTS.md section 4), and re-parsing it would silently
+ * occurrence of its seat-mapped service, and repainting it would silently
  * renumber seats a live claim still names.
  *
- * DELETE is guarded by `hasClaims()` OR `ServiceRepository::usesSeatMap()` (review round 1 fix):
+ * DELETE is guarded by `hasClaims()` OR `ServiceRepository::usesSeatMap()`:
  * `hasClaims()` alone does not catch a map that no seat has ever been claimed on but that a live
  * service still points at via `seat_map_id` - deleting it would leave that column dangling rather
- * than fail loudly, per the "no silent divergence" rule this task's brief states for occurrence
- * capacity and this fix extends to the map link itself.
+ * than fail loudly, per the "no silent divergence" rule that governs occurrence
+ * capacity, extended here to the map link itself.
  *
  * Both guards are checked twice per write - once outside any transaction for a fast, ordinary
  * refusal, and again as the transaction's first statement immediately before the write - mirroring
- * `ServicesAdminController::destroy()` as fixed in the Task 11 review (fix round 1). PUT's in-
+ * `ServicesAdminController::destroy()`. PUT's in-
  * transaction phase additionally re-verifies the row still exists via `SeatMapRepository::
- * lockForUpdate()` (`SELECT ... FOR UPDATE`) before mutating anything (review round 1 fix): a plain
+ * lockForUpdate()` (`SELECT ... FOR UPDATE`) before mutating anything: a plain
  * `UPDATE`'s own affected-rows count cannot distinguish "the row is gone" from "the row exists but
  * already held the values being written", so existence is proven by a dedicated locking read
  * instead of inferred from the write.
@@ -79,17 +81,16 @@ final class SeatMapsAdminController {
 		return new \WP_REST_Response( self::present( $repo, $map ) );
 	}
 
-	/** POST /admin/seat-maps - {name, spec}; a SpecParseError surfaces as 400 with the parser's own message. */
+	/** POST /admin/seat-maps - {name, grid, zones, seats}; a LayoutError surfaces as 400 with its own sentence. */
 	public function create( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$name = sanitize_text_field( Input::text( $request->get_param( 'name' ) ) );
 		if ( '' === trim( $name ) ) {
 			return Errors::badRequest( __( '"name" is required.', 'reservant' ) );
 		}
 
-		$specText = Input::text( $request->get_param( 'spec' ) );
 		try {
-			$spec = SeatMapSpec::parse( $specText );
-		} catch ( SpecParseError $exception ) {
+			$layout = SeatMapLayout::fromPayload( self::layoutPayload( $request ) );
+		} catch ( LayoutError $exception ) {
 			return Errors::badRequest( $exception->getMessage() );
 		}
 
@@ -108,9 +109,10 @@ final class SeatMapsAdminController {
 		// brought us here; a transaction cannot.
 		try {
 			$id = ( new TransactionRunner( $this->db ) )->run(
-				static function () use ( $repo, $name, $specText, $spec ): int {
-					$id = $repo->insert( $name, $specText );
-					$repo->insertSeats( $id, $spec->seats() );
+				static function () use ( $repo, $name, $layout ): int {
+					$id      = $repo->insert( $name, $layout->gridRows, $layout->gridCols );
+					$zoneIds = $repo->insertZones( $id, $layout->zones );
+					$repo->insertSeats( $id, $layout->seats, $zoneIds );
 					return $id;
 				}
 			);
@@ -121,7 +123,11 @@ final class SeatMapsAdminController {
 		return new \WP_REST_Response( self::present( $repo, (array) $repo->find( $id ) ), 201 );
 	}
 
-	/** PUT /admin/seat-maps/{id} - re-parses "spec" and replaces every seat row; refused once any seat is claimed. */
+	/**
+	 * PUT /admin/seat-maps/{id} - replaces the layout whole (zones and seats both); refused once
+	 * any seat is claimed. A body carrying only "name" renames without touching the grid - the
+	 * presence-based reading every admin PUT here follows.
+	 */
 	public function update( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$repo = new SeatMapRepository( $this->db );
 		$id   = (int) $request->get_param( 'id' );
@@ -135,11 +141,13 @@ final class SeatMapsAdminController {
 			return Errors::badRequest( __( '"name" cannot be blank.', 'reservant' ) );
 		}
 
-		$specText = $request->has_param( 'spec' ) ? Input::text( $request->get_param( 'spec' ) ) : (string) $map['spec'];
-		try {
-			$spec = SeatMapSpec::parse( $specText );
-		} catch ( SpecParseError $exception ) {
-			return Errors::badRequest( $exception->getMessage() );
+		$layout = null;
+		if ( $request->has_param( 'grid' ) || $request->has_param( 'seats' ) || $request->has_param( 'zones' ) ) {
+			try {
+				$layout = SeatMapLayout::fromPayload( self::layoutPayload( $request ) );
+			} catch ( LayoutError $exception ) {
+				return Errors::badRequest( $exception->getMessage() );
+			}
 		}
 
 		// The fast, non-transactional refusal - see the class docblock.
@@ -149,16 +157,16 @@ final class SeatMapsAdminController {
 
 		try {
 			( new TransactionRunner( $this->db ) )->run(
-				function () use ( $id, $name, $specText, $spec ): void {
+				function () use ( $id, $name, $map, $layout ): void {
 					// A fresh repository instance, deliberately not the outer `$repo` - a genuinely
-					// new read, not a reuse of the earlier result (Task 11 fix round 1 idiom).
+					// new read, not a reuse of the earlier result.
 					$repo = new SeatMapRepository( $this->db );
-					// Locks the row for the rest of this transaction (review round 1 fix): the
-					// authoritative existence recheck, not inferred from `updateSpec()`'s own
+					// Locks the row for the rest of this transaction: the
+					// authoritative existence recheck, not inferred from `updateMap()`'s own
 					// affected-rows count - see the class docblock for why that count is ambiguous.
 					// A concurrent DELETE either already removed the row (this returns false, and
 					// nothing below ever runs) or blocks until this transaction commits or rolls
-					// back, so `updateSpec()`/`deleteSeats()`/`insertSeats()` can never write against
+					// back, so `updateMap()`/`deleteSeats()`/`insertSeats()` can never write against
 					// a row that vanishes mid-flight.
 					if ( ! $repo->lockForUpdate( $id ) ) {
 						throw new \RuntimeException( 'update_conflict' );
@@ -166,11 +174,21 @@ final class SeatMapsAdminController {
 					if ( $repo->hasClaims( $id ) ) {
 						throw new \RuntimeException( 'referenced' );
 					}
-					if ( ! $repo->updateSpec( $id, $name, $specText ) ) {
+					$rows = null === $layout ? (int) $map['grid_rows'] : $layout->gridRows;
+					$cols = null === $layout ? (int) $map['grid_cols'] : $layout->gridCols;
+					if ( ! $repo->updateMap( $id, $name, $rows, $cols ) ) {
 						throw new \RuntimeException( 'update_conflict' );
 					}
+					if ( null === $layout ) {
+						return; // A rename touches nothing below.
+					}
 					$repo->deleteSeats( $id );
-					$repo->insertSeats( $id, $spec->seats() );
+					$repo->deleteZones( $id );
+					$zoneIds = $repo->insertZones( $id, $layout->zones );
+					$repo->insertSeats( $id, $layout->seats, $zoneIds );
+					// Inside this same transaction so a resized map and its occurrences' capacity
+					// commit as one fact - the stale-capacity hole the design's section 12 closes.
+					( new OccurrenceRepository( $this->db ) )->rederiveCapacityForMap( $id, $layout->capacity() );
 				}
 			);
 		} catch ( \RuntimeException $exception ) {
@@ -179,7 +197,7 @@ final class SeatMapsAdminController {
 
 		$fresh = $repo->find( $id );
 		if ( null === $fresh ) {
-			// Defensive only (review round 1 fix): the transaction above already proved the row
+			// Defensive only: the transaction above already proved the row
 			// exists, immediately before writing, via a lock held until COMMIT - this would mean it
 			// vanished between that COMMIT and this plain read, which no write path in this codebase
 			// can cause. Never presents a garbage row (id 0, empty name) as a false 200.
@@ -191,7 +209,7 @@ final class SeatMapsAdminController {
 	/**
 	 * DELETE /admin/seat-maps/{id} - removes the map and every one of its seats; refused with 409
 	 * `referenced` while any seat is claimed, or while any service (any status) still links this map
-	 * via `seat_map_id` (review round 1 fix - see the class docblock).
+	 * via `seat_map_id` (see the class docblock).
 	 */
 	public function destroy( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$repo = new SeatMapRepository( $this->db );
@@ -207,13 +225,14 @@ final class SeatMapsAdminController {
 			$deleted = ( new TransactionRunner( $this->db ) )->run(
 				function () use ( $id ): bool {
 					// Fresh instances, deliberately not the outer ones above - genuinely new reads,
-					// not a reuse of the earlier result (Task 11 fix round 1 idiom).
+					// not a reuse of the earlier result.
 					$repo     = new SeatMapRepository( $this->db );
 					$services = new ServiceRepository( $this->db );
 					if ( $repo->hasClaims( $id ) || $services->usesSeatMap( $id ) ) {
 						throw new \RuntimeException( 'referenced' );
 					}
 					$repo->deleteSeats( $id );
+					$repo->deleteZones( $id );
 					return $repo->delete( $id );
 				}
 			);
@@ -241,8 +260,27 @@ final class SeatMapsAdminController {
 		return array(
 			'id'    => (int) $map['id'],
 			'name'  => (string) $map['name'],
-			'spec'  => (string) $map['spec'],
+			'grid'  => array(
+				'rows' => (int) $map['grid_rows'],
+				'cols' => (int) $map['grid_cols'],
+			),
+			'zones' => $repo->zonesForMap( (int) $map['id'] ),
 			'seats' => $repo->seatsForMap( (int) $map['id'] ),
+		);
+	}
+
+	/**
+	 * The three layout params as `SeatMapLayout::fromPayload()`'s input. Missing pieces pass
+	 * through as-is - the layout object owns every judgement about what a valid layout is, so a
+	 * body without `grid` earns the layout's own sentence, not a second phrasing here.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function layoutPayload( \WP_REST_Request $request ): array {
+		return array(
+			'grid'  => $request->get_param( 'grid' ),
+			'zones' => $request->get_param( 'zones' ) ?? array(),
+			'seats' => $request->get_param( 'seats' ),
 		);
 	}
 }

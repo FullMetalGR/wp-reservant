@@ -104,6 +104,9 @@
 		color: inherit;
 		font-size: s.text(base);
 		text-align: left;
+		// The item is an anchor, and wp-admin underlines bare `a:hover`; a navigation rail
+		// speaks through its hover fill, not through link dressing.
+		text-decoration: none;
 		cursor: pointer;
 		transition: background var(--rv-motion), color var(--rv-motion);
 
@@ -150,6 +153,20 @@
 		padding-top: s.space(5);
 		border-top: 1px solid var(--rv-rail-line);
 
+		// The theme control's label is a RAIL GROUP heading, not a form field label, and has to
+		// be set like the two above it. It borrows `.rv-field__label` for the markup, so when
+		// that went sentence case for forms this one came with it and left the rail reading
+		// TODAY, SET UP, then Appearance.
+		.rv-field__label {
+			display: block;
+			padding: 0 s.space(4) s.space(3);
+			color: var(--rv-text-faint);
+			font-size: s.text(xs);
+			font-weight: s.weight(normal);
+			letter-spacing: s.$tracking-caps;
+			text-transform: uppercase;
+		}
+
 		// The rail is dark in both themes, so a control sitting in it takes the rail's colours rather
 		// than the page's - otherwise a white field floats in a dark column and reads as a mistake.
 		.rv-control {
@@ -163,14 +180,20 @@
 		}
 	}
 
+	// The canvas, not a surface. Every panel, table and toolbar on a screen is a card drawn ON
+	// this, so it has to be the one ground they can all sit above. Painting `--rv-surface` here
+	// made the whole content column the same white as the cards, and a card the colour of its
+	// background is not a card: borders alone were carrying the entire structure of the app.
 	.rv-main {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		background: var(--rv-surface);
+		background: var(--rv-bg);
 	}
 
+	// Solid, because it is the screen's masthead rather than one of the cards below it: it spans
+	// the full width, owns the title, and its bottom rule is the line the canvas starts under.
 	.rv-topbar {
 		display: flex;
 		flex-wrap: wrap;
@@ -178,6 +201,7 @@
 		gap: s.space(5);
 		padding: s.space(5) s.space(7);
 		border-bottom: 1px solid var(--rv-line);
+		background: var(--rv-surface);
 	}
 
 	// The colour is set rather than inherited: wp-admin puts a near-black on bare headings, and an
@@ -312,6 +336,9 @@
 	// -----------------------------------------------------------------------------
 	.rv-seg {
 		display: inline-flex;
+		// A stack stretches its children across the column, and a three-option strip stretched
+		// to the window reads as an empty toolbar. Sized to its options wherever it lands.
+		width: max-content;
 		border: 1px solid var(--rv-line-strong);
 		border-radius: s.radius(sm);
 		overflow: hidden;
@@ -363,12 +390,14 @@
 		max-width: 480px;
 	}
 
+	// Sentence case. Uppercase belongs to column heads and to the rail's group titles, where the
+	// label is a heading over many values; a field label sits directly above ONE control the
+	// operator is about to type into, and setting a whole form in capitals makes every field
+	// shout at the same volume with nothing left to emphasise what matters.
 	.rv-field__label {
-		color: var(--rv-text-dim);
-		font-size: s.text(xs);
-		font-weight: s.weight(medium);
-		letter-spacing: s.$tracking-caps;
-		text-transform: uppercase;
+		color: var(--rv-text);
+		font-size: s.text(sm);
+		font-weight: s.weight(semi);
 	}
 
 	.rv-field__help {
@@ -384,6 +413,10 @@
 	.rv-control {
 		width: 100%;
 		height: var(--rv-field-height);
+		// Said again as the minimum: wp-admin's forms.css puts `min-height: 40px` on bare text
+		// inputs and selects, and a height cannot overrule a floor - without this, inputs sit
+		// at 40px beside the 32px picker buttons WordPress leaves alone.
+		min-height: var(--rv-field-height);
 		padding: 0 s.space(4);
 		border: 1px solid var(--rv-line-strong);
 		border-radius: s.radius(sm);
@@ -538,6 +571,44 @@
 		padding: s.space(6);
 	}
 
+	// The mirror of the head, and the reason a pager belongs INSIDE the card: page controls that
+	// sit below the border read as controls for the screen rather than for the table they page,
+	// which matters on a screen carrying more than one list.
+	.rv-panel__foot {
+		display: flex;
+		align-items: center;
+		gap: s.space(5);
+		padding: s.space(4) s.space(6);
+		border-top: 1px solid var(--rv-line);
+		color: var(--rv-text-dim);
+		font-size: s.text(sm);
+	}
+
+	// The right-hand end of a panel head: a count, a scope, a state. Always secondary to the
+	// title beside it, and never a control - a head that needs a button uses `.rv-btn` and the
+	// head's own `margin-left: auto` puts it in the same place.
+	.rv-panel__meta {
+		margin-left: auto;
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+	}
+
+	// The one panel an operator should hesitate over. The tint is carried by the card itself
+	// rather than by the button inside it, so the warning is visible while scrolling past
+	// without a red button having to sit on every screen to provide it.
+	.rv-panel--danger {
+		border-color: var(--rv-danger);
+		background: var(--rv-danger-soft);
+
+		.rv-panel__head {
+			border-bottom-color: var(--rv-danger);
+		}
+
+		.rv-panel__title {
+			color: var(--rv-danger);
+		}
+	}
+
 	.rv-stack {
 		display: flex;
 		flex-direction: column;
@@ -562,20 +633,156 @@
 		gap: s.space(4);
 	}
 
-	// A long list of one-tap choices - open times, most of all. It scrolls in its own right rather
-	// than growing the page: a five-minute granularity puts well over a hundred starts on a working
-	// day, and letting them all through pushes the fields somebody still has to fill in off the
-	// bottom of the dialog.
-	.rv-slots {
+	// -----------------------------------------------------------------------------
+	// The booking wizard
+	// -----------------------------------------------------------------------------
+	// The strip across the top of the manual-booking modal: one segment per step,
+	// its rail coloured as far as the work has gone. A finished step is a button
+	// back to itself, and each segment carries its step's answer under the name -
+	// the strip is the wizard's only running record of the choices already made.
+	.rv-steps {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		gap: s.space(4);
+	}
+
+	.rv-steps__step {
+		min-width: 0;
+		padding: s.space(3) 0 0;
+		border: 0;
+		border-top: 3px solid var(--rv-line);
+		background: none;
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+		text-align: left;
+		transition: border-color var(--rv-motion), color var(--rv-motion);
+
+		&:disabled {
+			cursor: default;
+		}
+	}
+
+	.rv-steps__step--done {
+		border-top-color: var(--rv-accent);
+		color: var(--rv-text-dim);
+		cursor: pointer;
+
+		&:hover {
+			color: var(--rv-accent);
+		}
+	}
+
+	.rv-steps__step[aria-current='step'] {
+		border-top-color: var(--rv-accent);
+		color: var(--rv-text);
+	}
+
+	.rv-steps__name {
+		display: block;
+		font-weight: s.weight(semi);
+	}
+
+	.rv-steps__value {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-variant-numeric: tabular-nums;
+	}
+
+	// One period of the day's open times - Morning, Afternoon, Evening - each a heading
+	// over a grid of starts. The wizard hands its whole body to this step, so the list
+	// breathes in columns instead of scrolling inside a 220px crate the way it used to
+	// when it shared one dialog with every other field.
+	.rv-slotgroup__title {
+		margin: 0 0 s.space(4);
+		color: var(--rv-text-dim);
+		font-size: s.text(sm);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-slotgroup__count {
+		margin-left: s.space(3);
+		color: var(--rv-text-faint);
+		font-weight: s.weight(normal);
+	}
+
+	.rv-slotgrid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+		gap: s.space(3);
+	}
+
+	.rv-slot {
+		height: 34px;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface);
+		color: var(--rv-text);
+		font-size: s.text(base);
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+		transition: border-color var(--rv-motion), background var(--rv-motion), color var(--rv-motion);
+
+		&:hover {
+			border-color: var(--rv-accent);
+			color: var(--rv-accent);
+		}
+
+		&[aria-pressed='true'] {
+			border-color: var(--rv-accent);
+			background: var(--rv-accent);
+			color: var(--rv-text-on-accent);
+			font-weight: s.weight(medium);
+		}
+	}
+
+	// The wizard's one two-column spread: the month grid on the left, the day's times on the
+	// right, because the date and the time are halves of ONE answer - picking a different day
+	// redraws the right half in place instead of marching the wizard backward. The times column
+	// alone scrolls (`min-height: 0` is what lets a grid child shrink below its content), so the
+	// calendar stays put however long the day's list runs.
+	.rv-when {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: s.space(7);
+	}
+
+	.rv-when__times {
+		min-height: 0;
+		overflow: auto;
+		display: flex;
+		flex-direction: column;
+		gap: s.space(6);
+		padding-left: s.space(7);
+		border-left: 1px solid var(--rv-line);
+	}
+
+	// Below the wide modal's own width the two halves cannot sit side by side;
+	// the calendar stacks over the times and the pane rule rotates with them.
+	@media screen and (max-width: #{s.$modal-wide-width}) {
+		.rv-when {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.rv-when__times {
+			padding-left: 0;
+			border-left: 0;
+			padding-top: s.space(6);
+			border-top: 1px solid var(--rv-line);
+		}
+	}
+
+	// The weekday toggles of a repeating run. A wrapping row rather than a column: seven boxes
+	// stacked down a drawer push the preview under them out of sight, and the preview is the one
+	// thing an owner has to see before pressing a button that files a whole season.
+	.rv-daypicks {
 		display: flex;
 		flex-wrap: wrap;
-		gap: s.space(3);
-		max-height: 220px;
-		overflow-y: auto;
-		padding: s.space(2);
-		border: 1px solid var(--rv-line);
-		border-radius: s.radius(md);
-		background: var(--rv-surface-sunk);
+		gap: s.space(3) s.space(5);
 	}
 
 	// A definition list read as a table of facts: label left, value right, aligned down the column.
@@ -588,16 +795,16 @@
 		margin: 0;
 
 		dt {
-			color: var(--rv-text-faint);
-			font-size: s.text(xs);
-			font-weight: s.weight(medium);
-			letter-spacing: s.$tracking-caps;
-			text-transform: uppercase;
+			color: var(--rv-text-dim);
+			font-size: s.text(base);
+			font-weight: s.weight(normal);
 		}
 
 		dd {
 			margin: 0;
+			color: var(--rv-text);
 			font-family: #{s.$font-mono};
+			font-weight: s.weight(semi);
 			font-variant-numeric: tabular-nums;
 		}
 	}
@@ -635,6 +842,65 @@
 		gap: s.space(5);
 	}
 
+	// Exactly two columns, never more. `.rv-grid` auto-fits, which is right for a row of filters
+	// and wrong for a form: at this screen's width it fits four, and four columns of labelled
+	// inputs is a spreadsheet rather than a form. A field that owns a sentence of help text, or
+	// a textarea, spans the pair with `.rv-grid__wide`.
+	.rv-grid--pair {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: s.space(5) s.space(6);
+	}
+
+	.rv-grid__wide {
+		grid-column: 1 / -1;
+	}
+
+	// A form page is read down a column, so it gets one rather than the full width of a monitor.
+	// Without this the fields keep their own width and strand the right two thirds of the screen
+	// empty, which reads as a page that failed to load the rest of itself.
+	.rv-form {
+		width: 100%;
+		max-width: 880px;
+	}
+
+	// Where a detail page sits in the product. Its last item is the thing itself and is not a
+	// link, so the trail always ends on the page the operator is already looking at.
+	.rv-crumbs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(3);
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+
+		a {
+			color: var(--rv-text-dim);
+			text-decoration: none;
+
+			&:hover {
+				color: var(--rv-accent);
+				text-decoration: underline;
+			}
+		}
+	}
+
+	// The title line of a detail page: the name, then the chips that qualify it.
+	.rv-titlerow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(5);
+	}
+
+	.rv-titlerow__name {
+		margin: 0;
+		color: var(--rv-text);
+		font-size: s.text(xl);
+		font-weight: s.weight(semi);
+		letter-spacing: -.02em;
+	}
+
 	.rv-spacer {
 		margin-left: auto;
 	}
@@ -659,10 +925,20 @@
 	// -----------------------------------------------------------------------------
 	// Tables
 	// -----------------------------------------------------------------------------
+	// A head over a table in ONE card is written `.rv-panel.rv-tablewrap` on a single element,
+	// not a panel wrapping a wrap. The two paint the same border and radius, so doubling them
+	// would draw two frames a pixel apart; combining them keeps one frame and adds the scroll.
+	// The head scrolls sideways with the table below the table's own `min-width`, which is a
+	// window narrower than this admin is built for and is accepted rather than worked around.
+	//
+	// A table is a card like any other panel, and this is the element that makes it one. Without
+	// the ground the rows showed the canvas through, so a list screen read as loose rules on a
+	// page rather than a table on a surface.
 	.rv-tablewrap {
 		overflow: auto;
 		border: 1px solid var(--rv-line);
 		border-radius: s.radius(md);
+		background: var(--rv-surface);
 	}
 
 	.rv-table {
@@ -762,27 +1038,22 @@
 	// Shape carries the state and colour agrees with it. Reservant has nine booking
 	// states, which is more than hue alone can separate reliably for anybody.
 	// -----------------------------------------------------------------------------
+	// A pill, and the word inside it is the whole signal. There used to be a 6px square ahead of
+	// the label, meant as a status dot; at this type size it did not read as a dot but as a
+	// stray glyph in front of every word, and it repeated in colour what the border and the text
+	// already say. The modifiers carry the state.
 	.rv-chip {
 		display: inline-flex;
 		align-items: center;
 		gap: s.space(3);
-		padding: s.space(1) s.space(4) s.space(1) s.space(3);
+		padding: s.space(1) s.space(4);
 		border: 1px solid var(--rv-line-strong);
-		border-radius: s.radius(sm);
+		border-radius: s.radius(pill);
 		background: var(--rv-surface);
 		color: var(--rv-text-dim);
 		font-family: #{s.$font-sans};
 		font-size: s.text(xs);
 		white-space: nowrap;
-
-		&::before {
-			content: '';
-			flex: none;
-			width: 6px;
-			height: 6px;
-			border-radius: 1px;
-			background: currentColor;
-		}
 	}
 
 	.rv-chip--live {
@@ -801,6 +1072,27 @@
 	// Dashes read as provisional without spending a colour on it.
 	.rv-chip--provisional {
 		border-style: dashed;
+	}
+
+	// Which KIND of thing a row is, on the two screens that list both kinds in one table. The
+	// catalog exists to be one list for appointments and events together, so the type has to be
+	// scannable down a column rather than readable word by word.
+	//
+	// The obvious move is the design mock's teal-and-amber pair, and it is wrong here: amber is
+	// reserved for work that is blocked on the operator, and spending it on an ordinary
+	// classification would leave the one colour that means "you need to act" appearing on every
+	// event ever sold. Fill separates them instead. An appointment keeps the plain outline
+	// because it is the majority case on most sites, and the filled chip marks the exception a
+	// reader is actually scanning for.
+	.rv-chip--appointment {
+		border-color: var(--rv-line-strong);
+	}
+
+	.rv-chip--event {
+		border-color: var(--rv-line-strong);
+		background: var(--rv-surface-sunk);
+		color: var(--rv-text);
+		font-weight: s.weight(medium);
 	}
 
 	.rv-chip--void {
@@ -884,16 +1176,26 @@
 	}
 
 	// -----------------------------------------------------------------------------
-	// Overlays: drawer and modal
+	// Overlays: every dialog is a centred modal
 	// -----------------------------------------------------------------------------
 	// Starts BELOW the admin bar rather than at the top of the viewport. The bar is fixed and painted
 	// above everything wp-admin renders, so an overlay at `inset: 0` puts its own title and close
 	// button underneath it - the two things somebody needs the moment the dialog opens.
+	//
+	// One layer, one rule: dialogs on the same z paint in the order they open, because a dialog
+	// opened FROM another renders after it - as a later sibling (the booking dialog's reject and
+	// cancel confirms) or as a descendant - and equal z resolves by tree order. A confirm therefore
+	// always covers the dialog that asked for it, pickers included: a popover's z(popover) is
+	// trapped inside its own dialog's stacking context. Toasts still clear everything: they mount
+	// at the app root, where z(toast) outranks the overlay layer.
 	.rv-overlay {
 		position: fixed;
 		inset: s.$admin-bar-height 0 0;
-		z-index: s.z(drawer);
+		z-index: s.z(modal);
 		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: s.space(7);
 		background: var(--rv-overlay);
 	}
 
@@ -901,34 +1203,6 @@
 		.rv-overlay {
 			inset: s.$admin-bar-height-wide 0 0;
 		}
-	}
-
-	.rv-overlay--right {
-		justify-content: flex-end;
-	}
-
-	// The centre variant DECLARES its place above the drawer variant rather than
-	// renting it from DOM order: the Services delete confirm opens from inside
-	// the Services drawer, and with both variants on z(drawer) it only painted
-	// on top by being the later sibling. Each overlay is its own stacking
-	// context, so a popover open inside the drawer (z(popover), but trapped in
-	// the drawer's own context) also stays under this - the confirm covers the
-	// drawer whole, pickers included. Toasts still clear everything: they mount
-	// at the app root, where z(toast) outranks both overlay layers.
-	.rv-overlay--centre {
-		align-items: center;
-		justify-content: center;
-		padding: s.space(7);
-		z-index: s.z(modal);
-	}
-
-	.rv-drawer {
-		display: flex;
-		flex-direction: column;
-		width: min(#{s.$drawer-width}, 100%);
-		background: var(--rv-surface);
-		border-left: 1px solid var(--rv-line-strong);
-		box-shadow: var(--rv-shadow-pop);
 	}
 
 	.rv-modal {
@@ -940,6 +1214,17 @@
 		border-radius: s.radius(lg);
 		background: var(--rv-surface);
 		box-shadow: var(--rv-shadow-pop);
+	}
+
+	.rv-modal--wide {
+		width: min(#{s.$modal-wide-width}, 100%);
+	}
+
+	// The wizard alone claims a HEIGHT: its steps swap whole bodies in and out, and a frame sized
+	// to each body would jump on every Continue - the one dialog whose stillness is part of the
+	// design. Everything else keeps hugging its content under the max-height cap.
+	.rv-modal--wizard {
+		height: min(640px, 100%);
 	}
 
 	.rv-overlay__head {
@@ -1010,16 +1295,15 @@
 	}
 
 	// -----------------------------------------------------------------------------
-	// Seat map preview
+	// The seat grid
 	//
-	// The one component with a genuinely bespoke shape: a room drawn as rows of seats. The class names
-	// keep their older prefix because `seatmapPreview.test.tsx` asserts on the kind modifiers, which
-	// makes them a contract rather than decoration.
+	// One drawing, two duties: the map editor renders EVERY grid position (seats and dark floor
+	// alike, each a paintable button), while the pickers - the wizard's and the widget's - render
+	// seats only, placed by coordinate into the same CSS grid so the floor draws itself as
+	// absence. `--rv-seatgrid-cols` is set inline by the component, which is what lets one class
+	// serve any room shape.
 	// -----------------------------------------------------------------------------
-	.reservant-seatmap-preview {
-		display: flex;
-		flex-direction: column;
-		gap: s.space(2);
+	.rv-seatgrid-wrap {
 		overflow-x: auto;
 		padding: s.space(5);
 		border: 1px solid var(--rv-line);
@@ -1027,38 +1311,128 @@
 		background: var(--rv-surface-sunk);
 	}
 
-	.reservant-seatmap-preview__row {
-		display: flex;
+	.rv-seatgrid {
+		display: grid;
+		grid-template-columns: repeat(var(--rv-seatgrid-cols), 32px);
+		grid-auto-rows: 28px;
 		gap: s.space(2);
+		width: max-content;
 	}
 
-	.reservant-seatmap-preview__cell {
+	.rv-seat {
 		display: grid;
 		place-items: center;
-		min-width: 28px;
-		height: 24px;
-		padding: 0 s.space(2);
+		overflow: hidden;
+		padding: 0;
 		border: 1px solid var(--rv-line-strong);
 		border-radius: s.radius(sm);
 		background: var(--rv-surface);
+		color: var(--rv-text);
 		font-family: #{s.$font-mono};
 		font-size: s.text(xs);
 		font-variant-numeric: tabular-nums;
 	}
 
-	// An aisle is absence, so it is drawn as a gap rather than as a seat you cannot have.
-	.reservant-seatmap-preview__cell--aisle {
-		border-color: transparent;
+	// The zone paint: a tint of the zone's hue with a solid edge in it, so the grouping reads at a
+	// glance while the label stays on the surface colourway.
+	@for $slot from 0 through 7 {
+		.rv-seat--zone-#{$slot} {
+			border-color: var(--rv-zone-#{$slot});
+			background: color-mix(in srgb, var(--rv-zone-#{$slot}) 18%, var(--rv-surface));
+		}
+	}
+
+	// An inactive grid position, rendered only by the EDITOR: visibly paintable, honestly empty.
+	// The pickers never draw one - absence is the drawing.
+	.rv-tile {
+		padding: 0;
+		border: 1px dashed var(--rv-line);
+		border-radius: s.radius(sm);
 		background: transparent;
 	}
 
-	// Blocked is a seat that exists and cannot be sold: struck through, not merely greyed, so it stays
-	// distinguishable from an aisle without relying on colour.
-	.reservant-seatmap-preview__cell--blocked {
+	// The editor and the pickers render interactive cells as real <button>s; the read-only grid (a
+	// locked map) renders spans, which these do not touch.
+	button.rv-seat,
+	button.rv-tile {
+		cursor: pointer;
+
+		&:hover {
+			border-color: var(--rv-accent);
+		}
+
+		&:disabled {
+			cursor: default;
+		}
+	}
+
+	// A picker's claimed seat: present (the room's shape must not change with its sales), plainly
+	// not for sale, and not relying on colour alone.
+	.rv-seat--taken {
 		border-style: dashed;
 		background: var(--rv-surface-sunk);
 		color: var(--rv-text-faint);
 		text-decoration: line-through;
+
+		&:hover {
+			border-color: var(--rv-line-strong);
+		}
+	}
+
+	// A picker's chosen seat wins over any zone tint - the pick is the louder fact.
+	.rv-seat--picked {
+		border-color: var(--rv-accent);
+		background: var(--rv-accent);
+		color: var(--rv-text-on-accent);
+	}
+
+	// The zone legend both pickers and the editor share: a dot in the zone's hue beside its name
+	// and modifier.
+	.rv-zonelegend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: s.space(4) s.space(6);
+	}
+
+	.rv-zonelegend__chip {
+		display: inline-flex;
+		align-items: center;
+		gap: s.space(2);
+		font-size: s.text(sm);
+	}
+
+	.rv-zonelegend__dot {
+		width: 10px;
+		height: 10px;
+		border-radius: 3px;
+	}
+
+	@for $slot from 0 through 7 {
+		.rv-zonelegend__dot--#{$slot} {
+			background: var(--rv-zone-#{$slot});
+		}
+	}
+
+	// The editor's palette swatches - one per slot, the active one ringed.
+	.rv-swatch {
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		cursor: pointer;
+	}
+
+	@for $slot from 0 through 7 {
+		.rv-swatch--#{$slot} {
+			border-color: transparent;
+			background: var(--rv-zone-#{$slot});
+		}
+	}
+
+	.rv-swatch--on {
+		outline: 2px solid var(--rv-accent);
+		outline-offset: 1px;
 	}
 
 	// -----------------------------------------------------------------------------
@@ -1130,12 +1504,12 @@
 .reservant-admin {
 
 	// The frame both pickers open. `position: fixed`, not absolute, and that is
-	// the load-bearing choice: the drawer and modal bodies scroll
+	// the load-bearing choice: a modal's body scrolls
 	// (`.rv-overlay__body { overflow: auto }`), and an absolutely-positioned
 	// popover inside a scrolling body is clipped at its edge - the calendar
 	// would open into a place the operator has to scroll the form to find.
-	// Fixed positioning resolves against the viewport, and neither `.rv-drawer`
-	// nor `.rv-modal` declares a transform or filter, so no ancestor becomes a
+	// Fixed positioning resolves against the viewport, and `.rv-modal`
+	// declares no transform or filter, so no ancestor becomes a
 	// containing block and swallows it. The element stays in the field's own
 	// DOM, so the theme attribute and this wrapper still apply; its coordinates
 	// are written by `useAnchoredPopover` (ui/popover.tsx) at open time -
@@ -1162,6 +1536,10 @@
 		gap: s.space(4);
 		text-align: left;
 		cursor: pointer;
+		// The value is a date or a time, so its digits keep the tabular width the tables use -
+		// but in the field face, not the mono one: a picker is an input among inputs, and the
+		// odd typeface out is what made these fields read as foreign in a filter row.
+		font-variant-numeric: tabular-nums;
 
 		svg {
 			flex: none;
@@ -1312,6 +1690,24 @@
 		cursor: default;
 	}
 
+	// The booking wizard's when step renders this grid INLINE - half of one panel,
+	// not a field that opens one. Larger targets than the popover's: the calendar
+	// owns its column of the spread, and the popover's own padding goes because
+	// the overlay body already provides it.
+	.rv-cal--inline {
+		padding: 0;
+
+		.rv-cal__weekday {
+			width: 38px;
+		}
+
+		.rv-cal__daybtn {
+			width: 38px;
+			height: 38px;
+			font-size: s.text(base);
+		}
+	}
+
 	// -----------------------------------------------------------------------------
 	// The time list. Same dropdown-entry shape as `.rv-combo__option`, in its
 	// own class because the two controls highlight differently: the combobox
@@ -1347,6 +1743,87 @@
 		// travels elsewhere.
 		&[aria-selected='true'] {
 			font-weight: s.weight(semi);
+		}
+	}
+}
+
+// =============================================================================
+// The service detail pages. A second app-root block rather
+// than an insertion above, so this lands as a pure append: the wrapper repeats,
+// the specificity is identical, and the patterns before it are untouched.
+// =============================================================================
+.reservant-admin {
+
+	// One scannable fact on the event page's settings strip: a faint label, then its value.
+	// One "label value" pair on a summary strip. The label is set in sentence case for the same
+	// reason a field label is: the strip is a short SENTENCE about the thing above it ("Price
+	// 12.00, Payment Online, Capacity 20"), and capitalising every label turns four quiet facts
+	// into four competing headings while the values they exist to introduce recede behind them.
+	// The weight carries the split instead - faint label, bold value.
+	.rv-fact {
+		display: inline-flex;
+		align-items: baseline;
+		gap: s.space(2);
+		font-size: s.text(base);
+
+		> .rv-faint {
+			font-size: s.text(base);
+			font-weight: s.weight(normal);
+		}
+	}
+
+	// A row whose first and last members hold the edges - the strip's facts against its toggle,
+	// the dates panel's heading against its actions.
+	.rv-row--spread {
+		justify-content: space-between;
+	}
+
+	// The appointment page's save bar. Sticky, because six named sections scroll and the primary
+	// action must not scroll away with them - the drawer used to pin Save in its footer for the
+	// same reason.
+	// Sticky, so the save is reachable from anywhere down a long form. The shadow is what makes
+	// that legible: content scrolls UNDER this bar, and a plain white strip with one hairline on
+	// top reads as a gap in the page rather than as something in front of it, which is how a
+	// half-hidden row of fields ends up looking like a rendering fault.
+	.rv-savebar {
+		position: sticky;
+		bottom: 0;
+		z-index: s.z(sticky);
+		display: flex;
+		align-items: center;
+		gap: s.space(4);
+		padding: s.space(5) s.space(6);
+		border: 1px solid var(--rv-line);
+		border-radius: s.radius(md);
+		background: var(--rv-surface);
+		box-shadow: var(--rv-shadow-pop);
+	}
+
+	// The dates list's full-width divider rows: the past fold, the Show-older control and the
+	// Today marker. Quiet by design - they structure the list, they are not rows of it.
+	.rv-table__row--sep > td {
+		padding-top: s.space(3);
+		padding-bottom: s.space(3);
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+		font-weight: s.weight(medium);
+		letter-spacing: s.$tracking-caps;
+		text-transform: uppercase;
+		background: var(--rv-surface-sunk);
+	}
+
+	// A date that already ran: kept, legible, visibly not the point of the page.
+	.rv-table__row--past > td {
+		color: var(--rv-text-faint);
+	}
+
+	// A date the composer has pencilled in but not filed: present in the one list, marked as not
+	// yet real by the tint and the dashed lead edge.
+	.rv-table__row--ghost > td {
+		background: var(--rv-accent-soft);
+
+		&:first-child {
+			border-left: 2px dashed var(--rv-accent);
 		}
 	}
 }

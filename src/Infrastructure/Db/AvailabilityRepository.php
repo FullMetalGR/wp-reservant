@@ -42,9 +42,9 @@ final class AvailabilityRepository {
 	}
 
 	/**
-	 * Raw rows, ids included - the shape the admin catalog needs to replace-all-on-save (AGENTS.md
-	 * Task 11: old row ids must not survive a resource save, so the caller deletes each of these by
-	 * id before inserting the replacement set).
+	 * Raw rows, ids included - the shape the admin catalog needs to replace-all-on-save (old row ids
+	 * must not survive a resource save, so the caller deletes each of these by id before inserting
+	 * the replacement set).
 	 *
 	 * @return list<array<string, mixed>>
 	 */
@@ -72,7 +72,7 @@ final class AvailabilityRepository {
 	 * Raw rows, ids included, for exactly one scope - unlike `exceptionsForResources()`, which merges
 	 * business-wide rows into every requested resource for availability math, this is the management
 	 * view: a resource's own exceptions (`$resourceId` given), or the business-wide list on its own
-	 * (`null`) - AGENTS.md Task 11.
+	 * (`null`).
 	 *
 	 * @return list<array<string, mixed>>
 	 */

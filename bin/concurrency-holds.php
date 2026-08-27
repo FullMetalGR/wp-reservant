@@ -5,7 +5,7 @@ declare( strict_types=1 );
 /**
  * Task 16 concurrency proof #1: N parallel, byte-identical hold requests for the same
  * service/resource/start. Exactly one may win -- the "hold protocol is the only authority on
- * capacity" invariant (AGENTS.md section 2.2). No WordPress bootstrap: this hits the live REST API over
+ * capacity" invariant. No WordPress bootstrap: this hits the live REST API over
  * HTTP, the same way any real client would.
  *
  * Task 6 adds a second proof in this same file: admin-mode manual booking (`HoldRequest::$admin`)

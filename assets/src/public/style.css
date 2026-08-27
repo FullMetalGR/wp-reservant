@@ -68,6 +68,15 @@
 	--reservant-success: #007017;
 	--reservant-focus: var( --reservant-accent );
 	--reservant-max-width: 46rem;
+	/* The seat picker's zone palette - eight identity colours, meaning carried in text. */
+	--reservant-zone-0: #2f6f8f;
+	--reservant-zone-1: #a66a1e;
+	--reservant-zone-2: #6d3f8e;
+	--reservant-zone-3: #3f7d4e;
+	--reservant-zone-4: #a3455e;
+	--reservant-zone-5: #4f5d9e;
+	--reservant-zone-6: #767d24;
+	--reservant-zone-7: #2a8577;
 
 	box-sizing: border-box;
 	max-width: var( --reservant-max-width );
@@ -302,6 +311,109 @@
 .reservant-widget .reservant-occurrence-picker__remaining,
 .reservant-widget .reservant-flow__hint,
 .reservant-widget .reservant-reschedule__hint {
+	color: var( --reservant-muted );
+	font-size: 0.9em;
+}
+
+/*
+ * The seat picker (seat-mapped events). The zone palette lives with the other tokens in the
+ * mount-node block up top - identity colours only, never meaning: the legend prices each zone in
+ * text, and a taken seat is struck through, so nothing relies on hue alone. The grid column
+ * count arrives as an inline --reservant-seat-cols from the component, which is what lets one
+ * rule serve any room shape; absent tiles are simply empty grid cells.
+ */
+.reservant-widget .reservant-seat-grid-wrap {
+	overflow-x: auto;
+	padding: var( --reservant-space );
+	border: 1px solid var( --reservant-border );
+	border-radius: var( --reservant-radius );
+	margin: 0 0 var( --reservant-space );
+}
+
+.reservant-widget .reservant-seat-grid {
+	display: grid;
+	grid-template-columns: repeat( var( --reservant-seat-cols ), 32px );
+	grid-auto-rows: 28px;
+	gap: calc( var( --reservant-space ) / 3 );
+	width: max-content;
+}
+
+.reservant-widget .reservant-seat {
+	display: grid;
+	place-items: center;
+	overflow: hidden;
+	padding: 0;
+	border: 1px solid var( --reservant-border );
+	border-radius: calc( var( --reservant-radius ) / 2 );
+	background: transparent;
+	color: inherit;
+	font-size: 0.75em;
+	cursor: pointer;
+}
+
+.reservant-widget .reservant-seat--zone-0 { border-color: var( --reservant-zone-0 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-0 ); }
+.reservant-widget .reservant-seat--zone-1 { border-color: var( --reservant-zone-1 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-1 ); }
+.reservant-widget .reservant-seat--zone-2 { border-color: var( --reservant-zone-2 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-2 ); }
+.reservant-widget .reservant-seat--zone-3 { border-color: var( --reservant-zone-3 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-3 ); }
+.reservant-widget .reservant-seat--zone-4 { border-color: var( --reservant-zone-4 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-4 ); }
+.reservant-widget .reservant-seat--zone-5 { border-color: var( --reservant-zone-5 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-5 ); }
+.reservant-widget .reservant-seat--zone-6 { border-color: var( --reservant-zone-6 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-6 ); }
+.reservant-widget .reservant-seat--zone-7 { border-color: var( --reservant-zone-7 ); box-shadow: inset 0 0 0 1px var( --reservant-zone-7 ); }
+
+/* Present but not for sale: struck in text, not only greyed - the room's shape never changes. */
+.reservant-widget .reservant-seat--taken {
+	border-style: dashed;
+	color: var( --reservant-muted );
+	text-decoration: line-through;
+	cursor: default;
+}
+
+/* The pick wins over any zone edge - accent behind it, like every selected choice chip. */
+.reservant-widget .reservant-seat--picked {
+	border-color: var( --reservant-accent );
+	background: var( --reservant-accent );
+	color: #fff;
+	box-shadow: none;
+}
+
+.reservant-widget .reservant-seat:focus-visible {
+	outline: 2px solid var( --reservant-focus );
+	outline-offset: 1px;
+}
+
+.reservant-widget .reservant-seat-legend {
+	list-style: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: calc( var( --reservant-space ) / 2 ) var( --reservant-space );
+	margin: 0 0 calc( var( --reservant-space ) / 2 );
+	padding: 0;
+	font-size: 0.9em;
+}
+
+.reservant-widget .reservant-seat-legend__entry {
+	display: inline-flex;
+	align-items: center;
+	gap: calc( var( --reservant-space ) / 3 );
+}
+
+.reservant-widget .reservant-seat-legend__dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 3px;
+	background: var( --reservant-border );
+}
+
+.reservant-widget .reservant-seat-legend__dot--zone-0 { background: var( --reservant-zone-0 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-1 { background: var( --reservant-zone-1 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-2 { background: var( --reservant-zone-2 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-3 { background: var( --reservant-zone-3 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-4 { background: var( --reservant-zone-4 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-5 { background: var( --reservant-zone-5 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-6 { background: var( --reservant-zone-6 ); }
+.reservant-widget .reservant-seat-legend__dot--zone-7 { background: var( --reservant-zone-7 ); }
+
+.reservant-widget .reservant-seat-picker__summary {
 	color: var( --reservant-muted );
 	font-size: 0.9em;
 }

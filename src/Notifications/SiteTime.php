@@ -5,7 +5,7 @@ namespace Reservant\Notifications;
 
 /**
  * A UTC datetime column rendered for a human, in the SITE's timezone - the database is UTC
- * (AGENTS.md section 1) and a guest reading "14:00 UTC" would have to do arithmetic to find out
+ * and a guest reading "14:00 UTC" would have to do arithmetic to find out
  * when to turn up.
  *
  * Extracted from `BookingEmails` the moment a second Notifications class (`ApprovalEmails`, for the

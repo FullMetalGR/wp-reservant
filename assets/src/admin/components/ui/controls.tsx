@@ -273,13 +273,19 @@ export interface SelectControlProps extends NextFlags {
 	label?: string;
 	value: string;
 	options: Option[];
+	/**
+	 * Labelled `<optgroup>`s rendered AFTER the flat options - for a select whose choices come in
+	 * kinds (the wizard's service pick: Appointments, then Events). Flat `options` stay the
+	 * placeholder row's home; a group with no options renders nothing rather than an empty label.
+	 */
+	groups?: { label: string; options: Option[] }[];
 	onChange: ( value: string ) => void;
 	help?: ReactNode;
 	disabled?: boolean;
 	className?: string;
 }
 
-export function SelectControl( { label, value, options, onChange, help, className, ...rest }: SelectControlProps ) {
+export function SelectControl( { label, value, options, groups = [], onChange, help, className, ...rest }: SelectControlProps ) {
 	const { id, describedBy } = useFieldIds( help );
 
 	return (
@@ -297,6 +303,17 @@ export function SelectControl( { label, value, options, onChange, help, classNam
 						{ option.label }
 					</option>
 				) ) }
+				{ groups
+					.filter( ( group ) => group.options.length > 0 )
+					.map( ( group ) => (
+						<optgroup key={ group.label } label={ group.label }>
+							{ group.options.map( ( option ) => (
+								<option key={ option.value } value={ option.value }>
+									{ option.label }
+								</option>
+							) ) }
+						</optgroup>
+					) ) }
 			</select>
 		</FieldShell>
 	);

@@ -6,16 +6,32 @@ namespace Reservant\Licensing;
 /**
  * **The placeholder for a remote validator that does not exist yet.**
  *
- * AGENTS.md section 1 settles the shape - premium only, key activation bound to a domain - and
- * leaves the vendor undecided. The platform that mints keys and answers "is this one genuine" has
+ * The shape is settled - premium only, key activation bound to a domain - and the vendor is
+ * undecided. The platform that mints keys and answers "is this one genuine" has
  * not been built, so this class stands in for it, and the file is named for what it is so that
  * nobody has to read the code to find that out.
  *
- * **Exactly one thing here is fake: `accepts()`.** The state machine, the storage, the domain
- * binding and the grace window are all real, run against the real `reservant_license` row, and are
- * the same code a remote implementation will drive. When the platform exists, the replacement is a
- * class that answers `accepts()` over HTTP plus a `reservant/license_manager` filter - not a rewrite
- * of anything below.
+ * **TWO things here are fake, and the second is easy to miss.**
+ *
+ * `accepts()` is the obvious one: "is this key genuine". The other is the PLAN. A real validator
+ * answers with a plan or product identifier that an `EntitlementResolver` maps onto `Feature`
+ * cases; no local key carries one, so this stub reports a plan naming every unit this build sells
+ * and hands it to the resolver like any other. That is not a convenience. A stub that accepted the
+ * key and resolved nothing would leave the development site holding an ACTIVE licence entitled to
+ * nothing at all - every catalog screen gone, every feature route 404 - with the gate looking broken
+ * exactly where it is working. It would not even show up at activation, because `revalidate()` runs
+ * daily and would overwrite a grandfathered grant within 24 hours.
+ *
+ * Note what this stub does NOT do: decide the mapping. The plan goes through `Providers::resolver()`
+ * exactly as a remote validator's would, so the fake is the plan STRING and nothing downstream of
+ * it - and a site that installs its own resolver changes what a local key grants without touching a
+ * line of the state machine.
+ *
+ * Everything else - the state machine, the storage, the domain binding and the grace window - is
+ * real, runs against the real `reservant_license` row, and is the same code a remote implementation
+ * will drive. When the platform exists, the replacement is a class that answers `accepts()` over
+ * HTTP and resolves a real plan, plus a `reservant/license_manager` filter - not a rewrite of
+ * anything below.
  *
  * A key is accepted when EITHER its SHA-256 matches `TEST_KEY_HASH` (one built-in key, so the dev
  * site can activate; only the hash is in the repository, never the plaintext) OR dev mode is on, in
@@ -73,8 +89,13 @@ final class LocalKeyLicense implements LicenseManager {
 			return LicenseRecord::load()->statusAt( $nowUtc, $domain );
 		}
 
+		// The plan is the second fake - see the class docblock. It goes through the real
+		// `EntitlementResolver` seam rather than being turned into a set here, so the mapping has
+		// exactly one home and a site that installs its own resolver changes what this stub grants
+		// without touching the state machine.
+		$plan   = self::plan();
 		$record = self::accepts( $key, $this->devModeActive() )
-			? LicenseRecord::activated( $key, $domain, $nowUtc )
+			? LicenseRecord::activated( $key, $domain, $nowUtc, Providers::resolver()->resolve( $plan ), $plan )
 			: LicenseRecord::rejected( $key, $domain );
 
 		$record->persist();
@@ -114,8 +135,12 @@ final class LocalKeyLicense implements LicenseManager {
 			return $record->statusAt( $nowUtc, $domain );
 		}
 
+		// The plan is resolved AGAIN here, not carried over from activation: this is the only path a
+		// plan change has into a running site, and it is what makes the grandfathering grant expire
+		// on its own within a day (see `LicenseRecord::withSuccessfulCheck()`).
+		$plan = self::plan();
 		$next = self::accepts( $record->key(), $this->devModeActive() )
-			? $record->withSuccessfulCheck( $nowUtc )
+			? $record->withSuccessfulCheck( $nowUtc, Providers::resolver()->resolve( $plan ), $plan )
 			: $record->withFailedCheck( $nowUtc );
 
 		$next->persist();
@@ -149,6 +174,18 @@ final class LocalKeyLicense implements LicenseManager {
 			return true;
 		}
 		return hash_equals( self::TEST_KEY_HASH, hash( 'sha256', $key ) );
+	}
+
+	/**
+	 * The plan identifier this stub reports, which names every unit this build sells.
+	 *
+	 * Derived from `Feature::cases()` rather than written out, so a fifth sellable unit cannot leave
+	 * the development site quietly missing it. Its comma-separated shape is what `LocalPlanResolver`
+	 * reads, and is the same shape `RESERVANT_ENTITLEMENTS` takes - one syntax for a slug list, not
+	 * two.
+	 */
+	private static function plan(): string {
+		return implode( ',', array_map( static fn ( Feature $feature ): string => $feature->value, Feature::cases() ) );
 	}
 
 	/** The constructor override wins in both directions; absent, the constant decides; absent, off. */

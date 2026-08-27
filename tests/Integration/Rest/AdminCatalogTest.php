@@ -12,7 +12,7 @@ use Reservant\Domain\Availability\AvailabilityRule;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `reservant/v1/admin/services` and `admin/resources` (Task 11, AGENTS.md section 4): catalog CRUD, the
+ * `reservant/v1/admin/services` and `admin/resources`: catalog CRUD, the
  * `referenced` delete guard, atomic rule replacement on resource save, and business-wide exceptions.
  *
  * Fix round 1 (review): `destroy()`'s transactional in-lock reference recheck and its zero-affected-
@@ -86,6 +86,39 @@ final class AdminCatalogTest extends ReservantTestCase {
 		/** @var array<string, mixed> $data */
 		$data = $response->get_data();
 		return $data;
+	}
+
+	/**
+	 * A 2x2 full-grid layout body (four seats), for the seat-map routes.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function hallBody(): array {
+		return array(
+			'grid'  => array(
+				'rows' => 2,
+				'cols' => 2,
+			),
+			'zones' => array(),
+			'seats' => array(
+				array(
+					'row' => 0,
+					'col' => 0,
+				),
+				array(
+					'row' => 0,
+					'col' => 1,
+				),
+				array(
+					'row' => 1,
+					'col' => 0,
+				),
+				array(
+					'row' => 1,
+					'col' => 1,
+				),
+			),
+		);
 	}
 
 	/** @return array<string, mixed> */
@@ -427,7 +460,34 @@ final class AdminCatalogTest extends ReservantTestCase {
 		$created = $this->jsonRequest(
 			'POST',
 			'/reservant/v1/admin/seat-maps',
-			array( 'name' => 'Main Hall', 'spec' => 'rows A-B, 2 per row, aisle after 1' )
+			array(
+				'name'  => 'Main Hall',
+				// Rows A-B, two seats each split by a gap column - the aisle-after-1 hall in the
+				// new geometry, where an aisle is an ABSENT tile.
+				'grid'  => array(
+					'rows' => 2,
+					'cols' => 3,
+				),
+				'zones' => array(),
+				'seats' => array(
+					array(
+						'row' => 0,
+						'col' => 0,
+					),
+					array(
+						'row' => 0,
+						'col' => 2,
+					),
+					array(
+						'row' => 1,
+						'col' => 0,
+					),
+					array(
+						'row' => 1,
+						'col' => 2,
+					),
+				),
+			)
 		);
 		self::assertSame( 201, $created->get_status(), (string) wp_json_encode( $created->get_data() ) );
 		/** @var array<string, mixed> $createdMap */
@@ -450,8 +510,8 @@ final class AdminCatalogTest extends ReservantTestCase {
 		// The whole point: `seats` is present on a LIST row, not only on the single-map response.
 		self::assertArrayHasKey( 'seats', $hall );
 		self::assertIsArray( $hall['seats'] );
-		// 2 rows x (2 seats + 1 aisle) - aisles are stored too, they are geometry the grid draws.
-		self::assertCount( 6, $hall['seats'] );
+		// Four seats, and ONLY seats: the gap column is absent, not a row of another kind.
+		self::assertCount( 4, $hall['seats'] );
 
 		// And it is the SAME shape the single-map route answers with, field for field.
 		$single = $this->request( 'GET', "/reservant/v1/admin/seat-maps/{$createdMap['id']}" );
@@ -459,15 +519,19 @@ final class AdminCatalogTest extends ReservantTestCase {
 		self::assertSame( $single->get_data(), $hall );
 
 		// Every seat carries the columns `SeatMapRepository::seatsForMap()` selects and casts - the
-		// exact fields the `Seat` TypeScript type declares and `SeatMapPreview` reads.
+		// exact fields the `Seat` TypeScript type declares and the grid editor reads.
 		/** @var array<string, mixed> $seat */
 		$seat = $hall['seats'][0];
-		foreach ( array( 'id', 'seat_map_id', 'row_label', 'seat_label', 'sort_row', 'sort_col', 'kind' ) as $field ) {
+		foreach ( array( 'id', 'seat_map_id', 'seat_label', 'named', 'sort_row', 'sort_col', 'zone_id' ) as $field ) {
 			self::assertArrayHasKey( $field, $seat );
 		}
 		self::assertIsInt( $seat['id'] );
 		self::assertIsInt( $seat['sort_row'] );
 		self::assertIsInt( $seat['sort_col'] );
+		self::assertIsBool( $seat['named'] );
+		// The list row also names the grid, or the editor cannot draw the empty tiles.
+		self::assertSame( array( 'rows' => 2, 'cols' => 3 ), $hall['grid'] );
+		self::assertSame( array(), $hall['zones'] );
 	}
 
 	/**
@@ -501,7 +565,7 @@ final class AdminCatalogTest extends ReservantTestCase {
 			$response = $this->jsonRequest(
 				'POST',
 				'/reservant/v1/admin/seat-maps',
-				array( 'name' => 'Main Hall', 'spec' => 'rows A-B, 2 per row' )
+				array( 'name' => 'Main Hall' ) + self::hallBody()
 			);
 		} finally {
 			remove_filter( 'query', $sabotage );
@@ -526,7 +590,7 @@ final class AdminCatalogTest extends ReservantTestCase {
 		$retry = $this->jsonRequest(
 			'POST',
 			'/reservant/v1/admin/seat-maps',
-			array( 'name' => 'Main Hall', 'spec' => 'rows A-B, 2 per row' )
+			array( 'name' => 'Main Hall' ) + self::hallBody()
 		);
 		self::assertSame( 201, $retry->get_status(), (string) wp_json_encode( $retry->get_data() ) );
 		self::assertSame( 1, (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}reservant_seat_maps" ) ); // phpcs:ignore WordPress.DB.PreparedSQL

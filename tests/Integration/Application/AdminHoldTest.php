@@ -21,7 +21,7 @@ use Reservant\Tests\Integration\ReservantTestCase;
 /**
  * Admin-mode manual booking (Task 6): `HoldRequest::$admin` skips the lead-time and horizon
  * refusal arms only. Every other refusal the locked write protocol enforces - outside_hours,
- * overlap, capacity, seat_taken, bad_seat, bad_time, not_found, no_staff (AGENTS.md section 2.2) -
+ * overlap, capacity, seat_taken, bad_seat, bad_time, not_found, no_staff -
  * still applies unchanged, and the container lands straight on `confirmed` with no hold at all.
  */
 final class AdminHoldTest extends ReservantTestCase {
@@ -84,7 +84,7 @@ final class AdminHoldTest extends ReservantTestCase {
 	}
 
 	/**
-	 * Backdating (AGENTS.md Task 6, human ruling: allowed on purpose). Skipping the lead-time arm
+	 * Backdating (allowed on purpose, by explicit ruling). Skipping the lead-time arm
 	 * removes the only guard against a start already in the past, so the owner may record a
 	 * booking after the fact - a walk-in or a phone booking taken once the appointment is already
 	 * under way or over. `$start` here sits before the injected "now" itself, not merely inside an
@@ -193,7 +193,7 @@ final class AdminHoldTest extends ReservantTestCase {
 	}
 
 	/**
-	 * Event holds skip lead time / horizon the same way (AGENTS.md Task 6): `validateChainWindow`
+	 * Event holds skip lead time / horizon the same way: `validateChainWindow`
 	 * is appointment-only, so the event path's own window check (inside `validateEvent`, under the
 	 * lock) needs the identical admin escape hatch.
 	 */

@@ -253,35 +253,25 @@ describe( 'StaffScreen - resource-scoped exceptions panel and cache invalidation
 		} );
 	} );
 
-	/**
-	 * Selects the one fixture resource by clicking its row, the same gesture `StaffTable` wires to
-	 * `onSelect` - which now opens the editor drawer - and answers that drawer as the scope for
-	 * everything editor-side.
-	 */
-	async function openTheOnlyResource(): Promise< HTMLElement > {
-		fireEvent.click( await screen.findByText( 'Alex' ) );
-		return screen.getByRole( 'dialog', { name: 'Edit staff member' } );
-	}
-
 	it( 'loads the per-resource panel from the resource_id-scoped request, and keeps it disjoint from the business-wide panel', async () => {
+		// The member's own page carries the resource-scoped panel now; the business-wide panel
+		// stays on the list. Same disjointness under test, one surface at a time - this is what a
+		// hardcoded "resource_id always omitted" regression breaks: both panels would fetch the
+		// same business-wide list and show the same rows.
+		const { unmount } = renderWithClient( <StaffScreen id="42" /> );
+
+		expect( await screen.findByText( '2026-08-20' ) ).toBeInTheDocument();
+		expect( screen.queryByText( '2026-08-10' ) ).not.toBeInTheDocument();
+		expect( mockedApiFetch ).toHaveBeenCalledWith( '/admin/exceptions?resource_id=42' );
+		unmount();
+
+		// And the reverse: the business-wide panel on the list holds its own row, and the
+		// resource-scoped one does not leak into it.
 		const { container } = renderWithClient( <StaffScreen /> );
-
-		const editorSection = await openTheOnlyResource();
 		const businessSection = within( container ).getByTestId( 'staff-business-blackouts' );
-
-		// The resource-scoped row shows up under the resource panel, and the business-wide row does
-		// NOT leak into it - this is what a hardcoded "resource_id always omitted" regression breaks:
-		// both panels would fetch the same business-wide list and show the same rows.
-		expect( await within( editorSection ).findByText( '2026-08-20' ) ).toBeInTheDocument();
-		expect( within( editorSection ).queryByText( '2026-08-10' ) ).not.toBeInTheDocument();
-
-		// And the reverse: the business-wide row stays in the business panel, the resource-scoped row
-		// does not leak into it.
 		expect( await within( businessSection ).findByText( '2026-08-10' ) ).toBeInTheDocument();
 		expect( within( businessSection ).queryByText( '2026-08-20' ) ).not.toBeInTheDocument();
-
 		expect( mockedApiFetch ).toHaveBeenCalledWith( '/admin/exceptions' );
-		expect( mockedApiFetch ).toHaveBeenCalledWith( '/admin/exceptions?resource_id=42' );
 	} );
 
 	it( 'adding then removing a business-wide blackout re-renders the business list from the server, driven by invalidateExceptionCaches()', async () => {
@@ -312,32 +302,31 @@ describe( 'StaffScreen - resource-scoped exceptions panel and cache invalidation
 	} );
 
 	it( 'adding then removing a resource-scoped blackout re-renders only that resource\'s list, leaving the business-wide list untouched', async () => {
-		const { container } = renderWithClient( <StaffScreen /> );
+		renderWithClient( <StaffScreen id="42" /> );
 
-		const editorSection = await openTheOnlyResource();
-		const businessSection = within( container ).getByTestId( 'staff-business-blackouts' );
+		expect( await screen.findByText( '2026-08-20' ) ).toBeInTheDocument();
 
-		expect( await within( editorSection ).findByText( '2026-08-20' ) ).toBeInTheDocument();
+		const picked = pickBlackoutDate( document.body );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Add date' } ) );
 
-		const picked = pickBlackoutDate( editorSection );
-		fireEvent.click( within( editorSection ).getByRole( 'button', { name: 'Add date' } ) );
-
-		expect( await within( editorSection ).findByText( picked ) ).toBeInTheDocument();
-		expect( within( editorSection ).getByText( '2026-08-20' ) ).toBeInTheDocument();
+		expect( await screen.findByText( picked ) ).toBeInTheDocument();
+		expect( screen.getByText( '2026-08-20' ) ).toBeInTheDocument();
 		expect( mockedApiFetch ).toHaveBeenCalledWith(
 			'/admin/resources/42/exceptions',
 			expect.objectContaining( { method: 'POST', body: JSON.stringify( { date: picked } ) } )
 		);
-		// The addition is resource-scoped only - the business-wide panel never gains the new row, or
-		// loses the one it already had.
-		expect( within( businessSection ).queryByText( picked ) ).not.toBeInTheDocument();
-		expect( await within( businessSection ).findByText( '2026-08-10' ) ).toBeInTheDocument();
+		// The addition is resource-scoped only: nothing ever POSTs to the business-wide path, so
+		// the list's panel cannot have gained the row.
+		expect( mockedApiFetch ).not.toHaveBeenCalledWith(
+			'/admin/exceptions',
+			expect.objectContaining( { method: 'POST' } )
+		);
 
-		const oldRow = within( editorSection ).getByText( '2026-08-20' ).closest( 'li' ) as HTMLElement;
+		const oldRow = screen.getByText( '2026-08-20' ).closest( 'li' ) as HTMLElement;
 		fireEvent.click( within( oldRow ).getByRole( 'button', { name: 'Delete' } ) );
 
-		await waitFor( () => expect( within( editorSection ).queryByText( '2026-08-20' ) ).not.toBeInTheDocument() );
-		expect( within( editorSection ).getByText( picked ) ).toBeInTheDocument();
+		await waitFor( () => expect( screen.queryByText( '2026-08-20' ) ).not.toBeInTheDocument() );
+		expect( screen.getByText( picked ) ).toBeInTheDocument();
 		expect( mockedApiFetch ).toHaveBeenCalledWith(
 			'/admin/resources/42/exceptions',
 			expect.objectContaining( { method: 'DELETE', body: JSON.stringify( { date: '2026-08-20' } ) } )

@@ -7,7 +7,7 @@ use Reservant\Domain\Enum\BookingStatus;
 
 final class BookingRepository {
 
-	/** The one blocking predicate (AGENTS.md section 2.1). Alias `b` = bookings, `i` = booking_items. */
+	/** The one blocking predicate. Alias `b` = bookings, `i` = booking_items. */
 	public const BLOCKING_SQL = "( b.status = 'confirmed' OR ( b.status IN ('pending','awaiting_approval','awaiting_payment') AND b.hold_expires_at > UTC_TIMESTAMP() ) )";
 
 	private const BOOKING_INT_COLUMNS = array( 'id', 'total_minor', 'requires_approval', 'approved_by', 'wc_order_id' );
@@ -62,7 +62,7 @@ final class BookingRepository {
 	 * The item rows of one booking, in chain order. Call inside a transaction only.
 	 *
 	 * `sort` is the array position, so the caller's ordering is the chain's ordering. The unique
-	 * `(occurrence_id, seat_claim)` index is the seat backstop (AGENTS.md section 2.2) and surfaces
+	 * `(occurrence_id, seat_claim)` index is the seat backstop and surfaces
 	 * here as `seat_taken`, exactly as it does for a first-time hold.
 	 *
 	 * @param list<array<string, mixed>> $items
@@ -176,7 +176,7 @@ final class BookingRepository {
 	 * only - the lock is released at COMMIT/ROLLBACK.
 	 *
 	 * **This is the SECOND half of the codebase's lock order** (`LockManager::acquire()` first, the
-	 * bookings row after - AGENTS.md section 2.2), so it is checked exactly as the first half is. It
+	 * bookings row after), so it is checked exactly as the first half is. It
 	 * reads through `get_row()`, which answers `null` for a row that is genuinely gone AND for a query
 	 * that failed; every caller maps `null` to `stale_state`, which is a BENIGN refusal - so an
 	 * unchecked 1205 here made `Admin\ApprovalActionEndpoint` tell an owner "this link is no longer
@@ -214,7 +214,7 @@ final class BookingRepository {
 	}
 
 	/**
-	 * Admin detail (AGENTS.md Task 10): the same shape as `findByUuid()`, but each item also
+	 * Admin detail: the same shape as `findByUuid()`, but each item also
 	 * carries its `service_name`/`resource_name` - a plain LEFT JOIN, not a second per-item query.
 	 *
 	 * @return array<string, mixed>|null
@@ -230,19 +230,19 @@ final class BookingRepository {
 	}
 
 	/**
-	 * Admin bookings list (AGENTS.md Task 10) - blocking-agnostic: every status is shown, filtered
+	 * Admin bookings list - blocking-agnostic: every status is shown, filtered
 	 * only by whatever the caller actually asked for. `from`/`to` (when given) test overlap against
 	 * an item's customer-facing span, never its buffer-widened block range - buffers are contention,
 	 * not something an admin searching "what's booked this week" should have to reason about.
 	 *
-	 * @param array{from?: string, to?: string, status?: string, resource_id?: int, service_id?: int, search?: string} $filters
+	 * @param array{from?: string, to?: string, status?: string, type?: string, resource_id?: int, service_id?: int, search?: string} $filters
 	 * @return array{0: int, 1: list<array<string, mixed>>}
 	 * @throws \RuntimeException `lock_unavailable` - each row is read through the now-guarded `findById()`.
 	 */
 	public function search( array $filters, int $limit, int $offset ): array {
 		$p = $this->db->prefix;
 
-		$needsItemJoin = isset( $filters['from'] ) || isset( $filters['to'] ) || isset( $filters['resource_id'] ) || isset( $filters['service_id'] );
+		$needsItemJoin = isset( $filters['from'] ) || isset( $filters['to'] ) || isset( $filters['type'] ) || isset( $filters['resource_id'] ) || isset( $filters['service_id'] );
 		$from          = "{$p}reservant_bookings b";
 		if ( $needsItemJoin ) {
 			$from .= " JOIN {$p}reservant_booking_items i ON i.booking_id = b.id";
@@ -261,6 +261,14 @@ final class BookingRepository {
 		if ( isset( $filters['status'] ) ) {
 			$wheres[] = 'b.status = %s';
 			$args[]   = $filters['status'];
+		}
+		if ( isset( $filters['type'] ) ) {
+			// `occurrence_id` is non-null exactly for event items, and `HoldRequest` permits exactly
+			// one of appointment or event, so one null test types the whole container
+			// - no schema carries the type and none has to. The cut belongs in SQL because the list
+			// is paged here: a client dropping rows from a page would leave `total` counting
+			// bookings the pager can never reach.
+			$wheres[] = 'event' === $filters['type'] ? 'i.occurrence_id IS NOT NULL' : 'i.occurrence_id IS NULL';
 		}
 		if ( isset( $filters['resource_id'] ) ) {
 			$wheres[] = 'i.resource_id = %d';
@@ -296,18 +304,24 @@ final class BookingRepository {
 	}
 
 	/**
-	 * Admin calendar (AGENTS.md Task 10) - one row per item, joined with its service/resource
+	 * Admin calendar - one row per item, joined with its service/resource
 	 * names, for the bookings that actually darken the calendar in this window: the blocking
-	 * predicate (section 2.1) plus the two "already happened" outcomes, `completed`/`no_show`,
+	 * predicate plus the two "already happened" outcomes, `completed`/`no_show`,
 	 * which are no longer blocking (their hold columns are cleared) but still belong on the
 	 * calendar. `cancelled`/`rejected`/`expired` are excluded, and an expired-but-unreaped hold is
-	 * excluded too - correctness never depends on the sweeper having run (section 2.1).
+	 * excluded too - correctness never depends on the sweeper having run.
 	 *
-	 * @return list<array<string, mixed>> one row per booking item, `resource_id` null = event item
+	 * Appointment items only. An event sitting reaches the calendar once, through the window's
+	 * occurrence list, which already carries its capacity and remaining seats - a booking block
+	 * per attendee would re-draw the same sitting as a stack on top of that. `occurrence_id` is
+	 * non-null exactly for event items, so one null check is the whole type test.
+	 *
+	 * @return list<array<string, mixed>> one row per appointment booking item
 	 */
 	public function calendarRows( string $fromUtc, string $toUtc, ?int $resourceId ): array {
 		$p      = $this->db->prefix;
 		$wheres = array(
+			'i.occurrence_id IS NULL',
 			'i.start_utc < %s',
 			'i.end_utc > %s',
 			'( ' . self::BLOCKING_SQL . " OR b.status IN ('completed','no_show') )",
@@ -351,10 +365,13 @@ final class BookingRepository {
 		$p    = $this->db->prefix;
 		$rows = $this->db->get_results(
 			$this->db->prepare(
-				"SELECT i.*, s.name AS service_name, r.name AS resource_name
+				"SELECT i.*, s.name AS service_name, r.name AS resource_name,
+				        se.seat_label AS seat_label, z.name AS zone_name
 				 FROM {$p}reservant_booking_items i
 				 LEFT JOIN {$p}reservant_services s ON s.id = i.service_id
 				 LEFT JOIN {$p}reservant_resources r ON r.id = i.resource_id
+				 LEFT JOIN {$p}reservant_seats se ON se.id = i.seat_claim
+				 LEFT JOIN {$p}reservant_seat_map_zones z ON z.id = se.zone_id
 				 WHERE i.booking_id = %d
 				 ORDER BY i.sort ASC", // phpcs:ignore WordPress.DB.PreparedSQL
 				$bookingId
@@ -590,7 +607,7 @@ final class BookingRepository {
 
 	/**
 	 * Record the payment order that belongs to this booking - the booking's half of the
-	 * one-order-per-booking pairing (AGENTS.md section 6; the order's half is the uuid meta
+	 * one-order-per-booking pairing (the order's half is the uuid meta
 	 * `WooPaymentProvider::createOrder()` writes). Not a status transition and deliberately not
 	 * `transition()`-shaped: the caller (`ApproveBooking::issuePaymentLink()`) runs post-commit,
 	 * after the order it is recording was created outside any Reservant transaction, so there is no

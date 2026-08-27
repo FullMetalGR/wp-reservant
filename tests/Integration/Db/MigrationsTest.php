@@ -79,8 +79,8 @@ final class MigrationsTest extends ReservantTestCase {
 	 *    applies here). Delete the explicit widths from `Migrations::run()` and this assertion is the
 	 *    thing that fails; the rest of the suite still passes, only slower.
 	 * 3. A second consecutive run issues no DDL whatsoever.
-	 * 4. The site's data and every index - including the unique `occ_seat` backstop of AGENTS.md
-	 *    section 2.2 - come through untouched.
+	 * 4. The site's data and every index - including the unique `occ_seat` concurrency
+	 *    backstop - come through untouched.
 	 *
 	 * Queries are captured through wpdb's own `query` filter rather than `SAVEQUERIES` or dbDelta's
 	 * return value. `SAVEQUERIES` is a constant: defining it here would stay defined for the rest of
@@ -98,17 +98,25 @@ final class MigrationsTest extends ReservantTestCase {
 		$first = self::altersIn( $this->captureQueries( static fn () => Migrations::run() ) );
 		$typed = array_values( array_filter( $first, static fn ( string $sql ): bool => false !== stripos( $sql, 'CHANGE COLUMN' ) ) );
 
-		self::assertSame(
-			array(),
-			$typed,
-			"dbDelta re-typed columns that were already correct. This is the display-width regression: every\n"
-				. "UNSIGNED column in Migrations::run() needs an explicit width matching what MariaDB reports.\n"
-				. implode( "\n", $typed )
-		);
-		self::assertCount( 2, $first, "Expected exactly two ALTER TABLE statements.\n" . implode( "\n", $first ) );
+		// Exactly ONE legitimate re-type this release: `seat_label` widened from VARCHAR(8) to
+		// VARCHAR(32) so an override like "Balcony 12" fits. Anything else re-typed is the
+		// display-width regression: every UNSIGNED column in Migrations::run() needs an explicit
+		// width matching what MariaDB reports.
+		self::assertCount( 1, $typed, "dbDelta re-typed more than the widened seat_label.\n" . implode( "\n", $typed ) );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seats CHANGE COLUMN\s+`?seat_label`?/i', $typed[0] );
+
+		// Two eras of upgrade in one pass: the two v0.2/v0.3 column adds, the four grid-editor
+		// column adds, the seat_label widening, and the seat-map conversion's two column drops.
+		self::assertCount( 9, $first, "Unexpected ALTER TABLE set.\n" . implode( "\n", $first ) );
 		$joined = implode( "\n", $first );
-		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_bookings ADD COLUMN\s+approved_by\b/i', $joined );
-		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_services ADD COLUMN\s+description\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_bookings ADD COLUMN\s+`?approved_by\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_services ADD COLUMN\s+`?description\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seat_maps ADD COLUMN\s+`?grid_rows\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seat_maps ADD COLUMN\s+`?grid_cols\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seats ADD COLUMN\s+`?named\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seats ADD COLUMN\s+`?zone_id\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seat_maps DROP COLUMN\s+`?spec\b/i', $joined );
+		self::assertMatchesRegularExpression( '/ALTER TABLE \S*reservant_seats DROP COLUMN\s+`?row_label`?,\s*DROP COLUMN\s+`?kind\b/i', $joined );
 
 		// Both columns really are there, and the pre-existing rows got the defaults dbDelta gives an
 		// added column (NULL for `approved_by`, which has none in the schema; the empty string for
@@ -141,6 +149,91 @@ final class MigrationsTest extends ReservantTestCase {
 		self::assertSame( '1', $this->indexNonUnique( 'reservant_booking_items', 'resource_block' ) );
 		self::assertSame( '1', $this->indexNonUnique( 'reservant_booking_items', 'occurrence_id' ) );
 		self::assertSame( '1', $this->indexNonUnique( 'reservant_occurrences', 'service_start' ) );
+	}
+
+	/**
+	 * The seat-map half of the same upgrade: the text-spec era's rows come forward with no seat id
+	 * and no label changed. Aisle rows stop being rows (an inactive tile is absence), the grid
+	 * dimensions derive from the surviving coordinates, and a label the auto rule cannot reproduce
+	 * (a numeric-row map's "11") is pinned as an override via `named = 1` - a lettered map's labels
+	 * ARE what the auto rule produces, so they stay `named = 0`. The legacy columns then drop.
+	 */
+	public function test_upgrading_a_v0_1_x_schema_converts_seat_maps_to_the_grid(): void {
+		global $wpdb;
+		$this->installLegacySchema();
+		$p = $wpdb->prefix;
+
+		// "rows A-B, 2 per row, aisle after 1" exactly as the old parser stored it: the aisle
+		// occupies its own column in every row.
+		$wpdb->insert( $p . 'reservant_seat_maps', array( 'name' => 'Lettered', 'spec' => 'rows A-B, 2 per row, aisle after 1' ) );
+		$lettered = (int) $wpdb->insert_id;
+		$rows     = array(
+			array( 'A', 'A1', 0, 0, 'seat' ),
+			array( 'A', '', 0, 1, 'aisle' ),
+			array( 'A', 'A2', 0, 2, 'seat' ),
+			array( 'B', 'B1', 1, 0, 'seat' ),
+			array( 'B', '', 1, 1, 'aisle' ),
+			array( 'B', 'B2', 1, 2, 'seat' ),
+		);
+		foreach ( $rows as $row ) {
+			$wpdb->insert(
+				$p . 'reservant_seats',
+				array( 'seat_map_id' => $lettered, 'row_label' => $row[0], 'seat_label' => $row[1], 'sort_row' => $row[2], 'sort_col' => $row[3], 'kind' => $row[4] )
+			);
+		}
+
+		// "rows 1-2, 2 per row": labels the letter rule cannot reproduce.
+		$wpdb->insert( $p . 'reservant_seat_maps', array( 'name' => 'Numeric', 'spec' => 'rows 1-2, 2 per row' ) );
+		$numeric = (int) $wpdb->insert_id;
+		foreach ( array( array( '1', '11', 0, 0 ), array( '1', '12', 0, 1 ), array( '2', '21', 1, 0 ), array( '2', '22', 1, 1 ) ) as $row ) {
+			$wpdb->insert(
+				$p . 'reservant_seats',
+				array( 'seat_map_id' => $numeric, 'row_label' => $row[0], 'seat_label' => $row[1], 'sort_row' => $row[2], 'sort_col' => $row[3], 'kind' => 'seat' )
+			);
+		}
+
+		$letteredIds = array_map( 'intval', $wpdb->get_col( $wpdb->prepare( "SELECT id FROM {$p}reservant_seats WHERE seat_map_id = %d AND kind = 'seat' ORDER BY id", $lettered ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+
+		Migrations::run();
+
+		// The zones table arrived with the upgrade.
+		self::assertSame(
+			$p . 'reservant_seat_map_zones',
+			$wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $p . 'reservant_seat_map_zones' ) )
+		);
+
+		// Aisle rows are gone; every surviving row keeps its id and its label.
+		$letteredSeats = $wpdb->get_results(
+			$wpdb->prepare( "SELECT id, seat_label, named, sort_row, sort_col FROM {$p}reservant_seats WHERE seat_map_id = %d ORDER BY sort_row, sort_col", $lettered ), // phpcs:ignore WordPress.DB.PreparedSQL
+			ARRAY_A
+		);
+		self::assertCount( 4, $letteredSeats );
+		self::assertSame( $letteredIds, array_map( 'intval', array_column( $letteredSeats, 'id' ) ), 'a seat id must survive the conversion - claims point at it' );
+		self::assertSame( array( 'A1', 'A2', 'B1', 'B2' ), array_column( $letteredSeats, 'seat_label' ) );
+		self::assertSame( array( '0', '0', '0', '0' ), array_column( $letteredSeats, 'named' ), 'auto-reproducible labels must not be pinned' );
+
+		$numericSeats = $wpdb->get_results(
+			$wpdb->prepare( "SELECT seat_label, named FROM {$p}reservant_seats WHERE seat_map_id = %d ORDER BY sort_row, sort_col", $numeric ), // phpcs:ignore WordPress.DB.PreparedSQL
+			ARRAY_A
+		);
+		self::assertSame( array( '11', '12', '21', '22' ), array_column( $numericSeats, 'seat_label' ) );
+		self::assertSame( array( '1', '1', '1', '1' ), array_column( $numericSeats, 'named' ), 'letters cannot spell "11" - the stored label must be pinned as an override' );
+
+		// Dimensions derive from the surviving coordinates: the aisle column still counts as
+		// width (the gap is drawn), so Lettered is 2x3; Numeric is 2x2.
+		$dims = $wpdb->get_results( "SELECT id, grid_rows, grid_cols FROM {$p}reservant_seat_maps ORDER BY id", ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL
+		self::assertSame(
+			array(
+				array( 'id' => (string) $lettered, 'grid_rows' => '2', 'grid_cols' => '3' ),
+				array( 'id' => (string) $numeric, 'grid_rows' => '2', 'grid_cols' => '2' ),
+			),
+			$dims
+		);
+
+		// The text-spec era's columns are gone.
+		self::assertSame( array(), $wpdb->get_col( "SHOW COLUMNS FROM {$p}reservant_seat_maps LIKE 'spec'" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		self::assertSame( array(), $wpdb->get_col( "SHOW COLUMNS FROM {$p}reservant_seats LIKE 'row_label'" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
+		self::assertSame( array(), $wpdb->get_col( "SHOW COLUMNS FROM {$p}reservant_seats LIKE 'kind'" ) ); // phpcs:ignore WordPress.DB.PreparedSQL
 	}
 
 	/**

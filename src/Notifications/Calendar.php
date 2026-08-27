@@ -4,7 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Notifications;
 
 /**
- * The `.ics` a booking email carries (AGENTS.md "Notifications": "Email + `.ics` + reminders").
+ * The `.ics` a booking email carries.
  *
  * One `VEVENT` per booking item, because a chain is several appointments the guest attends in
  * sequence, not one long one - the processing gap between "colour applied" and "rinse" is time they
@@ -30,9 +30,9 @@ namespace Reservant\Notifications;
  *   still reaches most clients.
  * - **`METHOD`** is `REQUEST` for a booking that stands and `CANCEL` for one that does not.
  * - **`DTSTART`/`DTEND` are the CUSTOMER-facing span** (`start_utc`..`end_utc`), never the
- *   buffer-widened `block_*` range. Buffers are the shop's contention model (AGENTS.md section
- *   2.1); a guest whose 30-minute haircut appeared as 50 minutes would be right to complain. UTC
- *   with a `Z` suffix needs no `VTIMEZONE`, and the database is already UTC (AGENTS.md section 1).
+ *   buffer-widened `block_*` range. Buffers are the shop's contention model; a
+ *   guest whose 30-minute haircut appeared as 50 minutes would be right to complain. UTC
+ *   with a `Z` suffix needs no `VTIMEZONE`, and the database is already UTC.
  *
  * WordPress-free on purpose - it takes the organizer's name and address as arguments rather than
  * calling `get_bloginfo()`, the same convention `Application\SignedAction` follows for the salt, so

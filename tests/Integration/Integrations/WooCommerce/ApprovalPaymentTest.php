@@ -18,8 +18,8 @@ use Reservant\Integrations\WooCommerce\WooPaymentProvider;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The approve -> payment path against REAL WooCommerce (AGENTS.md section 6, "Approval flow: no
- * order exists until approval"). The use-case behaviour - which status the approval lands on, the
+ * The approve -> payment path against REAL WooCommerce (approval flow: no
+ * order exists until approval). The use-case behaviour - which status the approval lands on, the
  * TTL, the failure handling - is pinned WC-free in `Application/ApprovePaymentTest`; what this file
  * claims is the live wiring and WooCommerce's half of it: that a real order comes out of the
  * approval carrying the booking's uuid meta and total, that its checkout-payment URL is what the

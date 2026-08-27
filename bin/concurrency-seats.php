@@ -4,8 +4,8 @@ declare( strict_types=1 );
 
 /**
  * Task 16 concurrency proof #3: N parallel event holds contesting the same single seat on the
- * same occurrence. Exactly one may win; the rest must fail with `reason = seat_taken` (AGENTS.md
- * section 2.2 -- the unique `(occurrence_id, seat_claim)` index is the hard backstop behind the
+ * same occurrence. Exactly one may win; the rest must fail with `reason = seat_taken` (the unique
+ * `(occurrence_id, seat_claim)` index is the hard backstop behind the
  * occurrence row lock). No WordPress bootstrap: plain curl against the live REST API.
  *
  * A grid hold requires `seat_ids` whose count matches `seats`; sending a single seat id and

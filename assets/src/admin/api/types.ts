@@ -43,6 +43,13 @@ export interface BookingItem {
 	processing_ends_utc: string | null;
 	seats: number;
 	seat_claim: number | null;
+	/**
+	 * The claimed seat's name and its zone, joined by `BookingRepository::itemsWithNames()` -
+	 * present on list/detail rows, absent on a mutation response's `findByUuid()` items exactly
+	 * like `service_name`. Null on a claimless item either way.
+	 */
+	seat_label?: string | null;
+	zone_name?: string | null;
 	price_minor: number;
 }
 
@@ -99,6 +106,8 @@ export interface BookingFilters {
 	from?: string;
 	to?: string;
 	status?: string;
+	/** Narrows to bookings of one service type - the catalog-shaped filter the bookings and calendar screens share. */
+	type?: ServiceType;
 	resource_id?: number;
 	service_id?: number;
 	search?: string;
@@ -106,7 +115,7 @@ export interface BookingFilters {
 	per_page?: number;
 }
 
-/** `CalendarAdminController::group()` - one item per booking, `resource_id` null for an event item. */
+/** `CalendarAdminController::group()` - one item per booking. Appointment items only: an event booking reaches the calendar through `occurrences`, never as blocks (`BookingRepository::calendarRows()`). */
 export interface CalendarBookingItem {
 	service_id: number;
 	service_name: string | null;
@@ -153,7 +162,14 @@ export type ServiceType = 'appointment' | 'event';
 
 export type ApprovalTimeout = 'expire' | 'auto_approve';
 
-/** `ServicesAdminController::present()` / `ServiceRepository` - the full service row. */
+/**
+ * `ServicesAdminController::present()` / `ServiceRepository` - the full service row, plus
+ * `has_active_bookings`, which is computed by the presenter rather than stored: whether any
+ * booking currently blocks the service (`ServiceRepository::hasActiveBookings()`, the section-2.1
+ * predicate - cancelled and expired bookings do not count). While it is true the server refuses
+ * any change of `seat_map_id` with 409 `seating_locked`, and the service editor disables the seat
+ * map control instead of offering the save it knows will be refused.
+ */
 export interface Service {
 	id: number;
 	name: string;
@@ -179,6 +195,23 @@ export interface Service {
 	status: ActiveStatus;
 	created_at: string;
 	updated_at: string;
+	has_active_bookings: boolean;
+	/**
+	 * The three derived date-summary fields (`OccurrenceRepository::summariesByService()`, folded
+	 * in by `present()` the way `has_active_bookings` is). Events only: an
+	 * appointment carries none of the three keys, and an event with nothing filed reads 0 / 0 /
+	 * null. Both counts exclude soft-cancelled dates, matching what the widget will sell.
+	 */
+	occurrences_total?: number;
+	occurrences_upcoming?: number;
+	next_start_utc?: string | null;
+	/**
+	 * The seat map's name, resolved by the presenter beside `seat_map_id`, because the seat-maps
+	 * routes are withheld from a site whose addon lapsed while `/admin/services` is shared - and
+	 * the event detail page must still NAME the grid a mapped event sells against.
+	 * Absent when `seat_map_id` is null.
+	 */
+	seat_map_name?: string | null;
 }
 
 /** `GET /admin/services` response envelope. */
@@ -270,32 +303,86 @@ export interface OccurrencesResponse {
 	occurrences: Occurrence[];
 }
 
-/** A grid cell parsed from a seat map spec (`Domain\Seating\SeatMapSpec`). */
-export type SeatKind = 'seat' | 'aisle' | 'blocked';
+/** A zone's one price modifier: a flat minor-unit amount, or a percent of the service's base. */
+export type ZoneKind = 'flat' | 'percent';
 
-/** `SeatMapRepository::seatsForMap()`. */
+/**
+ * `SeatMapRepository::zonesForMap()` - a named seat group with its colour (a slot into the fixed
+ * eight-colour house palette, cosmetic only) and modifier.
+ */
+export interface SeatMapZone {
+	id: number;
+	seat_map_id: number;
+	name: string;
+	palette_slot: number;
+	kind: ZoneKind;
+	amount: number;
+}
+
+/**
+ * `SeatMapRepository::seatsForMap()` - a stored seat in grid coordinates. Only seats exist: an
+ * aisle or a blocked cell is an absent (sort_row, sort_col), so the editor and the pickers draw
+ * the room's shape from the map's grid dimensions plus these.
+ */
 export interface Seat {
 	id: number;
 	seat_map_id: number;
-	row_label: string;
 	seat_label: string;
+	/** True when the label is an admin override pinned to this tile, not the auto name. */
+	named: boolean;
 	sort_row: number;
 	sort_col: number;
-	kind: SeatKind;
+	zone_id: number | null;
+}
+
+/** The editor's canvas size - tiles addressable as 0-based (row, col) inside it. */
+export interface SeatMapGrid {
+	rows: number;
+	cols: number;
 }
 
 /**
  * `SeatMapsAdminController::present()` - the one shape every seat-map route answers with, the LIST
  * (`GET /admin/seat-maps`) included: `index()` maps every row through that same presenter, so
- * `seats` is genuinely always present and this type is safe to declare it non-optional. It was not
- * always so - `index()` used to return bare `reservant_seat_maps` rows, and `SeatMapsScreen`'s
- * `map.seats.length` threw on the first render.
+ * `grid`, `zones` and `seats` are genuinely always present and this type is safe to declare them
+ * non-optional. It was not always so - `index()` used to return bare `reservant_seat_maps` rows,
+ * and `SeatMapsScreen`'s `map.seats.length` threw on the first render.
  */
 export interface SeatMap {
 	id: number;
 	name: string;
-	spec: string;
+	grid: SeatMapGrid;
+	zones: SeatMapZone[];
 	seats: Seat[];
+}
+
+/**
+ * `AvailabilityController::seats()` - GET /occurrences/{id}/seats, the one route both seat
+ * pickers draw from. Zones arrive with their prices RESOLVED against this occurrence's service
+ * (`surcharge_minor`, `price_minor`), so no client re-implements the percent maths; seats are the
+ * wire shape ({row, col, label, zone_id}), and `claimed` lists the seat ids currently blocking.
+ */
+export interface OccurrenceSeatsZone extends Omit< SeatMapZone, 'seat_map_id' > {
+	surcharge_minor: number;
+	price_minor: number;
+}
+
+export interface OccurrenceSeat {
+	id: number;
+	row: number;
+	col: number;
+	label: string;
+	zone_id: number | null;
+}
+
+export interface OccurrenceSeatsResponse {
+	occurrence_id: number;
+	seat_map_id: number;
+	capacity: number;
+	grid: SeatMapGrid;
+	zones: OccurrenceSeatsZone[];
+	seats: OccurrenceSeat[];
+	claimed: number[];
 }
 
 /** `GET /admin/seat-maps` response envelope. */
@@ -403,7 +490,7 @@ export interface AvailabilityStart {
 
 /**
  * `GET /admin/availability` response envelope for the appointment branch (`AvailabilityAdminController`'s
- * `occurrences()` branch, used for event services, has no client yet - the manual booking drawer only
+ * `occurrences()` branch, used for event services, has no client yet - the manual booking wizard only
  * ever chains appointment services).
  */
 export interface AvailabilityResponse {

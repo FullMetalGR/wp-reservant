@@ -4,8 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Licensing;
 
 /**
- * The one seam between this plugin and whoever decides that a key is genuine (AGENTS.md section 1:
- * "Premium only. Licensing abstracted behind an interface").
+ * The one seam between this plugin and whoever decides that a key is genuine.
  *
  * The vendor is still undecided and the platform that mints and validates keys does not exist yet,
  * so the shipped implementation is `LocalKeyLicense` - a stub that fakes exactly one thing, the

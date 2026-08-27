@@ -9,7 +9,7 @@ use Reservant\Infrastructure\Scheduler\Scheduler;
 use Reservant\Settings;
 
 /**
- * The timer behind "your appointment is tomorrow" (AGENTS.md section 9 item 7).
+ * The timer behind "your appointment is tomorrow".
  *
  * This class owns the TIMER's whole life - scheduled when a booking becomes real, cancelled when it
  * stops being real, moved when it moves - and the email that timer eventually produces.

@@ -177,8 +177,34 @@ is a moment too late is told the slot has gone, and which part of their booking 
 
 == Changelog ==
 
-= Unreleased =
+= 0.6.0 - 2026-08-26 =
 
+* **The plugin is now sold in parts.** Appointments and events are modules; staff and seat maps are
+  addons on top of them. What your license covers decides which screens exist at all, so a site that
+  runs only events is never shown a staff rota it cannot use.
+* **Appointments and events share one catalog.** One list, one tab strip, and a New button whose
+  default follows the tab you are on. A site that runs only one of the two gets a plain button and
+  no tabs.
+* **An event's page is its dates.** The dates lead, the past folds away behind a count, and a whole
+  run is composed in place, with every date it is about to add pencilled into that same list first.
+* **An appointment has a page of its own**, in named sections, and its price is typed the way you
+  write it rather than in cents.
+* **The calendar and the bookings list filter by type**, and remember what you last chose.
+* **Losing a module never takes your records.** A site whose staff addon lapses keeps the people it
+  created and their hours, read-only, with the reason said plainly. What it loses is the ability to
+  add more.
+* **Fixed:** event bookings were listed on the appointments calendar, where they could not be opened
+  and showed a staff member that an event does not have.
+* **Fixed:** a booking link to a service the site no longer sells dead-ended the widget with an
+  error. It now returns the visitor to the service picker.
+* **Fixed:** the reminder setting said "appointment" on sites that run only events.
+
+* **A whole season of dates can be added in one go.** One date, a repeat (every so many days, on
+  chosen weekdays, monthly on the same date, or monthly on a weekday), or a list you type yourself.
+  You see every date before it is saved, with any the event already runs on marked and left out.
+  The run is saved together, so a bad date means nothing is added rather than half of it.
+* **A repeating time keeps its hour through the clock change** - a 9pm Tuesday class is still 9pm
+  after the clocks go forward.
 * **A new admin.** Its own navigation rail, its own type, and one page that swaps screens without
   reloading - plus a dark mode you turn on from the rail.
 * **The calendar now says which dates it is showing**, and its entries were redrawn to carry the
@@ -198,6 +224,13 @@ is a moment too late is told the slot has gone, and which part of their booking 
   taken.
 * **Rejecting and cancelling a booking ask in the plugin's own dialogs**, and the rejection reason
   is marked optional.
+* **Fixed:** events with assigned seating can now be booked from the booking widget. Seats are
+  chosen for the customer - together in a row where there is room - until the seat picker arrives.
+* **Fixed:** a service's type can no longer be changed while it has bookings. Turning a booked
+  event into an appointment used to strand its dates and everyone booked onto them.
+* **Fixed:** the seating of an event (seat map or plain capacity) can no longer be changed while
+  it has bookings. The seat map selector explains this, and unlocks once those bookings are
+  cancelled or expire.
 * **Fixed:** the seat map catalog counted aisles as seats, so a 120-seat room read 130; the
   processing-gap label was invisible in dark mode; edit forms had lost their spacing; the calendar
   scrolled the page instead of the grid; and an open panel hid its own title behind the admin bar.

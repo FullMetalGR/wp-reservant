@@ -13,14 +13,14 @@ use Reservant\Rest\Errors;
 use Reservant\Rest\Input;
 
 /**
- * `reservant/v1/admin/occurrences` CRUD (Task 12): the fixed dates an event service runs on.
+ * `reservant/v1/admin/occurrences` CRUD: the fixed dates an event service runs on.
  *
  * DELETE is a soft cancel (`OccurrenceRepository::cancel()`), never a physical row delete - unlike
- * the catalog's `referenced` guard on services/resources (Task 11), which refuses deletion outright.
+ * the catalog's `referenced` guard on services/resources, which refuses deletion outright.
  * An occurrence's row must survive for any booking that already names it, cancelled or not.
  *
  * Two independent guard rails, not one, and that independence is deliberate rather than an
- * oversight (the brief states both as `activeBookingCount>0 -> referenced` and
+ * oversight (stated naively as `activeBookingCount>0 -> referenced` and
  * `capacity below booked -> capacity`, which would collapse into a single unreachable branch if the
  * first blocked every edit: `booked` is always <= the count `activeBookingCount()` reports, since
  * both read the same blocking predicate, so "booked > 0" already implies "activeBookingCount > 0"):
@@ -40,13 +40,13 @@ use Reservant\Rest\Input;
  *
  * Guard checks run twice per write - once outside any transaction for a fast, ordinary refusal, and
  * again inside the transaction immediately before the write - mirroring
- * `ServicesAdminController::destroy()` as fixed in the Task 11 review (fix round 1).
+ * `ServicesAdminController::destroy()`.
  *
  * The recheck is only worth anything under the occurrence mutex, so the transaction's FIRST
  * statement is `LockManager::acquire( LockKey::occurrence( $id ) )` and the guards read after it.
  * Both guards are plain non-locking SELECTs; on their own they close nothing, because the row an
  * admin edit contends with is written by `HoldBooking`, which takes the occurrence row itself
- * `FOR UPDATE` (AGENTS.md section 2.2 - "event items use the occurrence row itself as the mutex").
+ * `FOR UPDATE` - the occurrence row is the mutex for event items.
  * Unlocked, the sequence "read 8 of 50 booked -> shrink capacity to 10" interleaves with a hold
  * that reads the same 50, sells 20 more seats and commits first: the edit is not blocked by it and
  * cannot see it, and the occurrence lands on capacity 10 with 28 seats sold - permanently, since
@@ -64,6 +64,9 @@ use Reservant\Rest\Input;
 final class OccurrencesAdminController {
 
 	private const DATETIME_PATTERN = '/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?Z?$/';
+
+	/** The longest run `createBatch()` will file in one request. Its docblock says why there is a ceiling. */
+	private const MAX_BATCH = 200;
 
 	public function __construct( private readonly \wpdb $db ) {}
 
@@ -129,6 +132,156 @@ final class OccurrencesAdminController {
 		return new \WP_REST_Response( self::present( (array) $repo->find( $id ), 0 ), 201 );
 	}
 
+	/**
+	 * POST /admin/occurrences/batch - N occurrences in one transaction, all or nothing.
+	 *
+	 * The repeat an owner picks in the admin ("every Tuesday until 2027", or the three loose dates
+	 * of a short course) is expanded to explicit dates BY THE CLIENT, and this route only ever
+	 * receives the finished list. Nothing here knows what a recurrence is, and nothing in the schema
+	 * does either: the rows land independent and indistinguishable from ones typed one at a time,
+	 * which keeps "edit or cancel a single date of a run" a question `update()`/`destroy()` have
+	 * already answered rather than a new one. Recurring BOOKINGS stay a v1
+	 * non-goal; this is data entry, and that flatness is exactly the difference.
+	 *
+	 * Expanding on the client is also what lets the drawer show the dates BEFORE committing. A
+	 * server-side rule would need a second dry-run route answering the same question, and two
+	 * copies of a calendar walk that must agree exactly or the preview lies about what it is going
+	 * to do. The DST correctness that walk needs is already `siteToUtc`'s and pinned by its own
+	 * tests: what arrives here is the same explicit UTC instants a single POST carries.
+	 *
+	 * All or nothing, because the alternative on a 70-date season is 43 rows and an error toast,
+	 * leaving the owner to work out which 27 are missing. Every entry is validated BEFORE the
+	 * transaction opens, so an ordinary refusal costs no write at all.
+	 *
+	 * Two rules are deliberately NOT enforced. A date that duplicates an occurrence the service
+	 * already has is accepted, because the single POST accepts one too and a route that is
+	 * "`create()`, N times, atomically" must not quietly hold a stricter contract than the thing it
+	 * repeats - the drawer's preview is where clashes are flagged and unticked. And capacity is per
+	 * RUN, not per entry, because one shared number is the only shape a preview can honestly show.
+	 *
+	 * No mutex, exactly like `create()`: brand-new rows no booking can name yet contend with
+	 * nothing, so the lock order set out in the class docblock is untouched.
+	 */
+	public function createBatch( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
+		$serviceId = Input::posInt( $request->get_param( 'service_id' ) );
+		if ( null === $serviceId ) {
+			return Errors::badRequest( __( '"service_id" must be a positive integer.', 'reservant' ) );
+		}
+		$service = ( new ServiceRepository( $this->db ) )->find( $serviceId );
+		if ( null === $service ) {
+			return Errors::badRequest( __( 'No such service.', 'reservant' ) );
+		}
+		if ( ServiceType::Event->value !== $service['type'] ) {
+			return Errors::badRequest( __( 'Occurrences may only be created for event services.', 'reservant' ) );
+		}
+
+		$entries = $request->get_param( 'occurrences' );
+		if ( ! is_array( $entries ) || array() === $entries ) {
+			return Errors::badRequest( __( '"occurrences" must be a list of at least one date.', 'reservant' ) );
+		}
+		if ( count( $entries ) > self::MAX_BATCH ) {
+			return Errors::badRequest(
+				sprintf(
+					/* translators: %d: the most occurrences one request may create. */
+					__( 'That run is longer than %d dates. Shorten it and add the rest separately.', 'reservant' ),
+					self::MAX_BATCH
+				)
+			);
+		}
+
+		$repo      = new OccurrenceRepository( $this->db );
+		$seatMapId = null === $service['seat_map_id'] ? null : (int) $service['seat_map_id'];
+		if ( null !== $seatMapId ) {
+			// Derived from the grid, not the client - see the class docblock.
+			$capacity = count( $repo->validSeatIds( $seatMapId ) );
+		} else {
+			$capacity = Input::posInt( $request->get_param( 'capacity' ) );
+			if ( null === $capacity ) {
+				return Errors::badRequest( __( '"capacity" must be a positive integer.', 'reservant' ) );
+			}
+		}
+
+		// Every entry is checked before a single row is written, and each complaint carries its
+		// position in the run so the owner can find the offending date in the preview they just
+		// looked at. The positions count from 1, the way that list numbers them.
+		$rows = array();
+		foreach ( array_values( $entries ) as $index => $entry ) {
+			if ( ! is_array( $entry ) ) {
+				return Errors::badRequest(
+					sprintf(
+						/* translators: %d: position of the date within the run, counting from 1. */
+						__( 'Date %d of this run is not an object with "start_utc" and "end_utc".', 'reservant' ),
+						$index + 1
+					)
+				);
+			}
+			try {
+				$startUtc = self::utcDateTime( Input::text( $entry['start_utc'] ?? '' ), 'start_utc' );
+				$endUtc   = self::utcDateTime( Input::text( $entry['end_utc'] ?? '' ), 'end_utc' );
+			} catch ( \InvalidArgumentException ) {
+				// The parser's own sentence is dropped rather than pasted into this one: gluing two
+				// translated fragments together is forbidden, and a
+				// malformed instant here is a CLIENT bug, not something an owner typed.
+				return Errors::badRequest(
+					sprintf(
+						/* translators: %d: position of the date within the run, counting from 1. */
+						__( 'Date %d of this run does not carry a valid UTC start and end.', 'reservant' ),
+						$index + 1
+					)
+				);
+			}
+			if ( $endUtc <= $startUtc ) {
+				return Errors::badRequest(
+					sprintf(
+						/* translators: %d: position of the date within the run, counting from 1. */
+						__( 'Date %d of this run ends before it starts.', 'reservant' ),
+						$index + 1
+					)
+				);
+			}
+			$rows[] = array(
+				'service_id' => $serviceId,
+				'start_utc'  => $startUtc->format( 'Y-m-d H:i:s' ),
+				'end_utc'    => $endUtc->format( 'Y-m-d H:i:s' ),
+				'capacity'   => $capacity,
+			);
+		}
+
+		try {
+			$created = ( new TransactionRunner( $this->db ) )->run(
+				function () use ( $rows ): array {
+					$repo = new OccurrenceRepository( $this->db );
+					$made = array();
+					$seen = array();
+					foreach ( $rows as $row ) {
+						$id = $repo->insert( $row );
+						// `wpdb::insert()` announces a failure by returning false, which the
+						// repository does not forward - and `insert_id` then still holds the
+						// PREVIOUS row's id, so a dropped row would otherwise be presented back as
+						// a second copy of its predecessor. A repeated or absent id is that
+						// failure and nothing else, and it takes the whole run down with it.
+						if ( 0 === $id || isset( $seen[ $id ] ) ) {
+							throw new \RuntimeException( 'create_conflict' );
+						}
+						$seen[ $id ] = true;
+						$fresh       = $repo->find( $id );
+						if ( null === $fresh ) {
+							throw new \RuntimeException( 'create_conflict' );
+						}
+						// Freshly inserted rows have no booking items yet - 0 is exact, not a
+						// placeholder (`present()` says why it is always passed in).
+						$made[] = self::present( $fresh, 0 );
+					}
+					return $made;
+				}
+			);
+		} catch ( \RuntimeException $exception ) {
+			return Errors::failure( $exception );
+		}
+
+		return new \WP_REST_Response( array( 'occurrences' => $created ), 201 );
+	}
+
 	/** PUT /admin/occurrences/{id} - a partial patch of start_utc/end_utc/capacity; see the class docblock for the guard rails. */
 	public function update( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$repo    = new OccurrenceRepository( $this->db );
@@ -177,7 +330,7 @@ final class OccurrencesAdminController {
 					( new LockManager( $this->db ) )->acquire( array( LockKey::occurrence( $id ) ) );
 
 					// A fresh repository instance, deliberately not the outer `$repo` - a genuinely
-					// new read, not a reuse of the earlier result (Task 11 fix round 1 idiom).
+					// new read, not a reuse of the earlier result.
 					$repo         = new OccurrenceRepository( $this->db );
 					$guardFailure = self::checkGuards( $repo, $id, $patch, $touchesSchedule );
 					if ( null !== $guardFailure ) {
@@ -241,7 +394,7 @@ final class OccurrencesAdminController {
 
 	/**
 	 * Both PUT guards in one place so the outer fast check and the in-transaction recheck can never
-	 * drift apart (AGENTS.md Task 11 fix round 1 idiom - the two calls must run the identical check).
+	 * drift apart (the two calls must run the identical check).
 	 *
 	 * @param array<string, mixed> $patch
 	 */
@@ -297,7 +450,7 @@ final class OccurrencesAdminController {
 	}
 
 	/**
-	 * `booked` is always given explicitly rather than read off the row (AGENTS.md Task 12): a
+	 * `booked` is always given explicitly rather than read off the row: a
 	 * `find()` row never carries it, and a `forService()` row's copy can be stale by the time a
 	 * write elsewhere in the same request has run, so every call site passes a freshly computed
 	 * count rather than let this method guess whether one is already on the row.

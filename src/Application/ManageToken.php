@@ -4,7 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Application;
 
 /**
- * The guest's self-service credential (AGENTS.md section 5).
+ * The guest's self-service credential.
  *
  * A random secret travels in the email link and is shown to the client exactly once; only its
  * SHA-256 hash is ever stored (`bookings.manage_token_hash`), and the comparison is constant-time.

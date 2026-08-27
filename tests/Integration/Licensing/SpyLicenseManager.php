@@ -4,6 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Tests\Integration\Licensing;
 
 use Reservant\Licensing\LicenseManager;
+use Reservant\Licensing\Entitlements;
 use Reservant\Licensing\LicenseState;
 use Reservant\Licensing\LicenseStatus;
 
@@ -34,6 +35,6 @@ final class SpyLicenseManager implements LicenseManager {
 	}
 
 	private function nothing(): LicenseStatus {
-		return new LicenseStatus( LicenseState::Inactive, '', '', null, null );
+		return new LicenseStatus( LicenseState::Inactive, '', '', null, null, Entitlements::none() );
 	}
 }

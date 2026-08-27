@@ -27,6 +27,29 @@ final class LicenseStatus {
 	 * @param \DateTimeImmutable|null $graceEndsAt   Non-null only in `Grace` - outside it there is no
 	 *                                               deadline to show, and a stale one on screen would
 	 *                                               read as a threat that is not real.
+	 * @param Entitlements            $entitlements  What this site may USE, which is a separate
+	 *                                               question from whether the key is valid. No
+	 *                                               default on purpose: every construction site has
+	 *                                               to answer for it rather than inherit a silent
+	 *                                               one, because a wrong silent answer here is
+	 *                                               either a locked-out customer or an unlicensed
+	 *                                               feature.
+	 * @param string                  $plan          The validator's OWN identifier for this licence,
+	 *                                               verbatim, or '' when none was named. Kept beside
+	 *                                               the resolved set because the two answer different
+	 *                                               questions: the set is what the plan granted, and
+	 *                                               support conversations start from what the plan
+	 *                                               WAS. Defaulted, unlike `$entitlements`, because
+	 *                                               no guard reads it - a silent '' costs a support
+	 *                                               agent one question, not a customer their
+	 *                                               features.
+	 * @param list<string>            $narrowed      The unit slugs the most recent resolve TOOK
+	 *                                               AWAY, in canonical order, or empty when the last
+	 *                                               one took nothing. A plain slug list rather than
+	 *                                               an `Entitlements` because what was lost is often
+	 *                                               an addon whose module stayed, and `Entitlements`
+	 *                                               would drop a lone `staff` as an orphan - naming
+	 *                                               nothing in the case an owner most needs named.
 	 */
 	public function __construct(
 		public readonly LicenseState $state,
@@ -34,6 +57,9 @@ final class LicenseStatus {
 		public readonly string $domain,
 		public readonly ?\DateTimeImmutable $lastCheckedAt,
 		public readonly ?\DateTimeImmutable $graceEndsAt,
+		public readonly Entitlements $entitlements,
+		public readonly string $plan = '',
+		public readonly array $narrowed = array(),
 	) {}
 
 	/**
@@ -46,5 +72,23 @@ final class LicenseStatus {
 	 */
 	public function isActive(): bool {
 		return $this->state->isActive();
+	}
+
+	/**
+	 * The same status entitled to something else. Everything a status says about the KEY - the
+	 * state, the masked value, the bound domain, the check history - is untouched, because a site
+	 * narrowing itself is not a site whose licence changed.
+	 */
+	public function withEntitlements( Entitlements $entitlements ): self {
+		return new self(
+			$this->state,
+			$this->maskedKey,
+			$this->domain,
+			$this->lastCheckedAt,
+			$this->graceEndsAt,
+			$entitlements,
+			$this->plan,
+			$this->narrowed
+		);
 	}
 }

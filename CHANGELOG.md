@@ -10,8 +10,92 @@ There is no 0.5.1 and no 0.5.2. Neither was ever released; the project went from
 
 ## Unreleased
 
+* **Seat maps are painted, not typed.** The text spec ("rows A-J, 12 per row, aisle after 6") is
+  gone: a seat map's page is now a grid you paint - toggle tiles on and off, drag to sweep, and
+  any shape a room takes (a centre aisle, a U, a head table) is just the tiles you leave dark.
+  Seats name themselves the way theatres do, numbering straight across aisles, and any seat can
+  be renamed by hand. A fill helper still builds the boring rectangle in one press. Existing maps
+  convert in place, every label preserved.
+* **Zones charge above the base price.** Paint named zones onto the grid - a colour, and one
+  modifier each, a flat amount or a percent of the service's base - and every seat in the zone
+  sells at its zone's price. The engine prices each claimed seat under the same lock that claims
+  it, so the total is decided exactly once, server-side; automatic assignment now seats parties
+  in the cheapest tier first, so nobody is silently charged for a better seat they never chose.
+* **Customers pick their seats.** A seat-mapped event in the booking widget now shows the room:
+  choosing a sitting reveals the grid, taken seats render struck out, zones wear their colours
+  with a priced legend, and the running total follows the picks. A seat lost to another visitor
+  mid-booking comes back as the ordinary polite conflict - the grid redraws, the dead pick is
+  cleared, the sitting survives. The review step, the manage page and the emails all name the
+  seats.
+* **The wizard books events too.** The manual-booking wizard's service list now carries events:
+  choosing one swaps the calendar step for the event's own sittings, with the same seat grid the
+  widget shows (or a places count for open seating) below, and the summary quotes the seats by
+  name and the exact server-priced total - the first way an owner has ever been able to take an
+  event booking by phone.
+* **The manual booking is a wizard now.** Three steps: build the service chain with its staff
+  pins first - the service is what availability is computed of - then pick the date and the time
+  together on one panel, an inline month grid beside the day's open times in Morning / Afternoon /
+  Evening sections, then fill in the customer over a summary of everything already decided. The
+  summary's time runs start to end, computed on the same geometry the engine books with, so the
+  operator sees when the chair frees up. A strip across the top records each answer and walks
+  back to any finished step.
+* **Every dialog is a centred modal.** The right-hand drawers - the booking detail, the manual
+  booking, the occurrence edit - now open in the middle of the screen, wide where their content
+  earns it, so what they show reads as a page rather than a sidebar.
+* **Every field stands at the same height, in the same face.** The date and time pickers rendered
+  their values in the tables' monospace figures, and WordPress's own form styles were quietly
+  holding plain inputs and selects taller than the design's height. A filter row now reads as one
+  family of controls.
+* **The service catalog's type strip sits beside "New service"**, sized to its labels and set
+  against the right edge - the same one-row arrangement the bookings screen already uses, instead
+  of a strip stretched across the width of the page.
+
+## 0.6.0 - 2026-08-26
+
+Sold in parts, and a catalog that holds both kinds of thing.
+
+* **The plugin is now sold in parts.** Appointments and events are modules; staff and seat maps are
+  addons on top of them. What your license covers decides which screens exist at all, so a site that
+  runs only events is never shown a staff rota it cannot use.
+* **Appointments and events share one catalog.** One list, one tab strip, and one "New service"
+  button that opens the two choices. A site that runs only one of the two gets a plain typed
+  button and no tabs.
+* **An event's page is its dates.** The dates lead, the past folds away behind a count, and a whole
+  run is composed in place, with every date it is about to add pencilled into that same list first.
+  Creating an event lands straight in that composer - "Create event and add dates" means it.
+* **An appointment has a page of its own**, in named sections, and its price is typed the way you
+  write it rather than in cents.
+* **Staff members and seat maps open on pages of their own too.** Every record under Set up now
+  edits the same way - a full page with named sections and a save bar - instead of some in a side
+  panel and some on a page.
+* **The calendar and the bookings list filter by type**, and remember what you last chose. An
+  event's block carries its booked-of-capacity count in its own corner, where a long name can no
+  longer truncate it away.
+* **Fixed:** switching screens through the side rail could briefly carry the previous screen's
+  open record along, and a just-created record's page could flash "not found" before it loaded.
+* **Losing a module never takes your records.** A site whose staff addon lapses keeps the people it
+  created and their hours, read-only, with the reason said plainly. What it loses is the ability to
+  add more.
+* **Fixed:** event bookings were listed on the appointments calendar, where they could not be opened
+  and showed a staff member that an event does not have.
+* **Fixed:** a booking link to a service the site no longer sells dead-ended the widget with an
+  error. It now returns the visitor to the service picker.
+* **Fixed:** the reminder setting said "appointment" on sites that run only events.
+
 A new admin, and dates that read the way the site is set up.
 
+- **A whole season of dates can be added in one go.** "Add occurrence" now offers three ways to
+  say when an event runs: one date, a repeat, or a list of dates you type yourself. A repeat can be
+  every so many days, on chosen weekdays, monthly on the same date, or monthly on a weekday - the
+  first Monday, the last Friday - and it runs either until a date you pick or for a set number of
+  dates. Before anything is saved you see every date it is about to add, with any your event
+  already runs on marked and left out unless you tick it back on. The whole run is saved together:
+  if one date is wrong, nothing is added, so you never have to work out which half landed.
+- **A repeating time keeps its hour through the clock change.** A class you set for 9pm every
+  Tuesday is still at 9pm after the clocks go forward, not 8pm.
+- **Months too short for a date are skipped, not moved.** A run on the 31st simply has no February
+  date, and "the fifth Monday" produces nothing in the months that have four. Neither is quietly
+  shifted onto a date you did not choose.
 - **The admin has its own look.** It keeps the WordPress admin bar and nothing else: its own
   navigation rail, its own type, and one page that swaps screens without reloading the browser.
   Every design decision lives in one file, so the whole admin can be recoloured from a single
@@ -55,6 +139,19 @@ A new admin, and dates that read the way the site is set up.
 
 Fixed:
 
+- **An event with assigned seating could not be booked at all.** Every attempt was refused, in
+  the booking widget and in the admin alike, because the plugin insisted the customer name their
+  seats and gave them nowhere to do it. Seats are now picked for them - together in one row where
+  the row has room, nearest the front otherwise - so a seated event sells today rather than when
+  the seat picker arrives.
+- **A service's type could be changed while it held bookings.** An event that had already sold
+  places could be turned into an appointment, which left its dates, and everyone booked onto them,
+  attached to a service that no longer had dates at all. The type is now locked, and says so,
+  while any live booking stands.
+- **An event's seating could be switched while it held bookings.** Adding a seat map to a booked
+  event, or taking one away, left the places people had already bought pointing at seats that no
+  longer meant anything. The seating control is now locked, and says so, until those bookings are
+  cancelled or have passed.
 - **The seat map catalog counted aisles as seats.** A 120-seat room with aisles read 130 under a
   column headed "Seats", while the booking side went on selling the correct 120. The number the
   owner reads was the wrong one.

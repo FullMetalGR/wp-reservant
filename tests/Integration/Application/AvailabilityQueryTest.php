@@ -61,7 +61,7 @@ final class AvailabilityQueryTest extends ReservantTestCase {
 	 * Availability is advisory, but it may not be *wrong about the rules*: what it offers first has
 	 * to be something the only authority on capacity actually takes.
 	 *
-	 * A before-buffer contends with other BOOKINGS, never with opening hours (AGENTS.md section 2.4), so a
+	 * A before-buffer contends with other BOOKINGS, never with opening hours, so a
 	 * 30-minute service with a 15-minute before-buffer is holdable at 09:00 in a shop that opens at
 	 * 09:00 - HoldBooking checks the roster against the service span and the buffer against other
 	 * bookings' block ranges. Availability used to offer 09:15 and quietly lose the salon its first

@@ -159,8 +159,8 @@ final class LifecycleTest extends ReservantTestCase {
 	 * One contended row must not stop the sweep.
 	 *
 	 * A lock the sweeper could not take this minute is one it will very likely take next minute, so
-	 * the batch skips that booking and carries on. AGENTS.md section 2.1 permits this in both
-	 * directions - "Correctness must never depend on the sweeper having run", and expired holds are
+	 * the batch skips that booking and carries on. This is permitted in both
+	 * directions - correctness must never depend on the sweeper having run, and expired holds are
 	 * already free by time comparison in every query - so aborting and skipping are equally safe, and
 	 * skipping does strictly more work.
 	 *

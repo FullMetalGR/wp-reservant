@@ -49,7 +49,47 @@ export interface PublicService {
 	price_minor: number;
 	currency: string;
 	requires_approval: boolean;
+	/** True when this event sells against a seat grid - the flag that swaps the places count for the seat picker. */
+	seat_mapped: boolean;
 	resources: PublicResource[];
+}
+
+/**
+ * `GET /occurrences/{id}/seats` (`AvailabilityController::seats()`) - the picker's one read.
+ * Zones arrive with their prices RESOLVED against this occurrence's service (`surcharge_minor`,
+ * `price_minor`), so the widget never re-implements the percent maths; an unzoned seat sells at
+ * the service's own `price_minor` off the catalog. `claimed` lists the seat ids currently
+ * blocking; `palette_slot` indexes the eight `--reservant-zone-*` colours.
+ */
+export interface OccurrenceSeatsZone {
+	id: number;
+	name: string;
+	palette_slot: number;
+	kind: 'flat' | 'percent';
+	amount: number;
+	surcharge_minor: number;
+	price_minor: number;
+}
+
+export interface OccurrenceSeat {
+	id: number;
+	row: number;
+	col: number;
+	label: string;
+	zone_id: number | null;
+}
+
+export interface OccurrenceSeats {
+	occurrence_id: number;
+	seat_map_id: number;
+	capacity: number;
+	grid: {
+		rows: number;
+		cols: number;
+	};
+	zones: OccurrenceSeatsZone[];
+	seats: OccurrenceSeat[];
+	claimed: number[];
 }
 
 /**
@@ -148,6 +188,9 @@ type BookingStatus =
  * One booking item off `BookingRepository::findByUuid()` with `booking_id` stripped
  * (`PresentsBookings`). No `service_name`/`resource_name` here - unlike the admin's joined list
  * queries, the public read is a bare `SELECT *`, so names come from the `useServices()` catalog.
+ * The SEAT name is the exception: `PresentsBookings::withSeatNames()` resolves every claim at
+ * the wire's edge, so a picked seat says its name on the review step, the manage view and every
+ * mutation answer - present only where a claim exists.
  */
 interface BookingItem {
 	id: number;
@@ -162,6 +205,8 @@ interface BookingItem {
 	processing_ends_utc: string | null;
 	seats: number;
 	seat_claim: number | null;
+	seat_label?: string | null;
+	zone_name?: string | null;
 	price_minor: number;
 }
 

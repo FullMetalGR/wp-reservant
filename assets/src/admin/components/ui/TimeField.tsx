@@ -210,7 +210,7 @@ export function TimeField( {
 		close( true );
 	}
 
-	// Escape closes the popover and nothing else - `stopPropagation` keeps the drawer or modal
+	// Escape closes the popover and nothing else - `stopPropagation` keeps the surrounding modal
 	// this field sits inside from also closing on the same press, since `Modal` listens on the
 	// document. One press peels back one layer.
 	function onRootKeyDown( event: React.KeyboardEvent< HTMLDivElement > ): void {
@@ -269,7 +269,7 @@ export function TimeField( {
 				type="button"
 				value={ value }
 				ref={ trigger }
-				className={ [ 'rv-control', 'rv-control--time', 'rv-control--picker', error ? 'rv-control--invalid' : '' ]
+				className={ [ 'rv-control', 'rv-control--picker', error ? 'rv-control--invalid' : '' ]
 					.filter( Boolean )
 					.join( ' ' ) }
 				aria-haspopup="listbox"

@@ -85,8 +85,8 @@ export interface ModalProps {
 	onRequestClose: () => void;
 	children: ReactNode;
 	className?: string;
-	/** Slides in from the right instead of sitting in the middle. Used for booking detail. */
-	variant?: 'centre' | 'drawer';
+	/** `wide` earns its extra room with content that needs it: a booking's item table, the wizard's spread. */
+	size?: 'regular' | 'wide';
 	/**
 	 * The actions, pinned to the bottom instead of scrolling away with the content.
 	 *
@@ -96,7 +96,7 @@ export interface ModalProps {
 	footer?: ReactNode;
 }
 
-export function Modal( { title, onRequestClose, children, className = '', variant = 'centre', footer }: ModalProps ) {
+export function Modal( { title, onRequestClose, children, className = '', size = 'regular', footer }: ModalProps ) {
 	const frame = useRef< HTMLDivElement >( null );
 
 	useEffect( () => {
@@ -117,7 +117,7 @@ export function Modal( { title, onRequestClose, children, className = '', varian
 
 	return (
 		<div
-			className={ `rv-overlay rv-overlay--${ 'drawer' === variant ? 'right' : 'centre' }` }
+			className="rv-overlay"
 			onMouseDown={ ( event ) => {
 				// Only a press that both starts and ends on the backdrop closes it. Without the
 				// check, releasing a text selection outside the dialog would dismiss it and throw
@@ -129,7 +129,7 @@ export function Modal( { title, onRequestClose, children, className = '', varian
 		>
 			<div
 				ref={ frame }
-				className={ [ 'drawer' === variant ? 'rv-drawer' : 'rv-modal', className ]
+				className={ [ 'rv-modal', 'wide' === size ? 'rv-modal--wide' : '', className ]
 					.filter( Boolean )
 					.join( ' ' ) }
 				role="dialog"

@@ -23,9 +23,16 @@ import type { OccurrenceOption } from '../api/types';
 interface OccurrencePickerProps {
 	occurrences: OccurrenceOption[];
 	onSelect: ( occurrence: OccurrenceOption ) => void;
+	/**
+	 * The chosen occurrence, marked `aria-pressed` - only meaningful on a seat-mapped event,
+	 * where choosing a sitting REVEALS its seat grid and this list stays on screen beside the
+	 * choice. The open-capacity flow leaves it null: there, a choice moves straight on and no
+	 * pressed state ever renders.
+	 */
+	selectedId?: number | null;
 }
 
-export function OccurrencePicker( { occurrences, onSelect }: OccurrencePickerProps ): JSX.Element {
+export function OccurrencePicker( { occurrences, onSelect, selectedId = null }: OccurrencePickerProps ): JSX.Element {
 	if ( 0 === occurrences.length ) {
 		// role="status", the widget's polite live-region convention (see SlotGrid's empty state):
 		// an empty list is an answer, not an emergency - and never a blank panel.
@@ -58,6 +65,7 @@ export function OccurrencePicker( { occurrences, onSelect }: OccurrencePickerPro
 									? 'reservant-occurrence-picker__choice reservant-occurrence-picker__choice--sold-out'
 									: 'reservant-occurrence-picker__choice'
 							}
+							aria-pressed={ null === selectedId ? undefined : occurrence.id === selectedId }
 							disabled={ soldOut }
 							onClick={ () => onSelect( occurrence ) }
 						>

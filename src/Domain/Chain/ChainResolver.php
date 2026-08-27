@@ -7,7 +7,7 @@ use Reservant\Domain\Availability\FreeBusyMask;
 use Reservant\Domain\Availability\ResourceMasks;
 
 /**
- * Chain feasibility as mask algebra (AGENTS.md section 2.4). Segments never overlap in time,
+ * Chain feasibility as mask algebra. Segments never overlap in time,
  * so staff choices are independent per segment: no search, no backtracking.
  * feasible(t) = INTERSECT over i of shiftDown( UNION over r of segmentStartMask(i, r), offset_i ).
  */

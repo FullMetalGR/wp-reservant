@@ -137,7 +137,7 @@ final class ShortcodeTest extends ReservantTestCase {
 
 	public function test_the_widget_script_declares_its_translations(): void {
 		// wp_set_script_translations() is what makes wp.i18n load the reservant catalog for this
-		// handle (plan Task 8 Step 3, AGENTS.md section 7). Nothing else fails when it is missing -
+		// handle. Nothing else fails when it is missing -
 		// every widget string just silently renders untranslated on non-English sites - so the
 		// registered textdomain is pinned here.
 		$this->visitPostWith( '[reservant_booking]' );

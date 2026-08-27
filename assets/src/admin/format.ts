@@ -15,7 +15,7 @@ import { siteFormats } from './boot';
  * A wire `*_utc` datetime rendered the way this SITE writes a full instant: `date_format`, a
  * space, `time_format` (`siteFormats().dateTime` - both from Settings > General). One shared
  * function because the same instant shows up on several surfaces - the Bookings "When" column,
- * the booking drawer's item table and audit trail, the occurrence table, the license facts - and
+ * the booking dialog's item table and audit trail, the occurrence table, the license facts - and
  * one instant spelled two ways across a row click reads as two different bookings. Before this
  * these surfaces rendered `toLocaleString()`, which follows the READER's browser locale - the one
  * convention on the site that is nobody's decision - and drags seconds along that no booking

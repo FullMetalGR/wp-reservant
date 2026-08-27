@@ -18,8 +18,7 @@ use Reservant\Infrastructure\Db\TransactionRunner;
 
 /**
  * Move an existing booking to a new time (appointments and chains) or to a new occurrence (events) -
- * AGENTS.md section 5: "Reschedule moves ALL segments as one atomic release + re-hold; partial
- * success is impossible."
+ * reschedule moves ALL segments as one atomic release + re-hold; partial success is impossible.
  *
  * The target is held to the same rules a fresh hold is held to, through `HoldBooking`'s own
  * assertions rather than a second copy of them: the granularity grid, the notice period, the booking
@@ -38,7 +37,7 @@ use Reservant\Infrastructure\Db\TransactionRunner;
  * here, and none should be - `sorted()` deduplicates too, which matters because a move within one day
  * on one resource names the same key twice.
  *
- * Lock order is the codebase-wide one (AGENTS.md section 2.2): resource_days/occurrences via
+ * Lock order is the codebase-wide one: resource_days/occurrences via
  * `LockManager::acquire()` FIRST, the bookings row (`findByUuidForUpdate()`) after.
  *
  * Everything is decided on a read taken AFTER the locks are held. Under REPEATABLE READ, InnoDB
@@ -162,7 +161,7 @@ final class RescheduleBooking {
 		self::assertWindow( $plan, $nowUtc, $force );
 		$keys = self::union( $booking, $plan );
 		// Mutex rows must exist before the transaction opens - SELECT ... FOR UPDATE cannot lock a row
-		// that is not there (AGENTS.md section 2.2). Both halves of the union, not just the new one.
+		// that is not there. Both halves of the union, not just the new one.
 		$this->resourceDays->ensure( $keys );
 
 		$snapshot = $this->txn->run(
@@ -432,7 +431,7 @@ final class RescheduleBooking {
 	 *
 	 * Call INSIDE the transaction, after the locks and after the old items are gone. For an event move
 	 * the capacity re-check reads `blockingSeatSum()` while `LockKey::occurrence()` is held on the
-	 * target - the P4 review found this exact guard re-checking WITHOUT the row lock in
+	 * target - a review found this exact guard re-checking WITHOUT the row lock in
 	 * `OccurrencesAdminController`, where two concurrent requests both passed it. Without the lock this
 	 * check closes nothing at all.
 	 *
@@ -457,7 +456,7 @@ final class RescheduleBooking {
 	/**
 	 * Is there a slot here to move at all, and is it the shape the caller asked to move?
 	 *
-	 * "Blocking" is the section 2.1 predicate expressed on one row: `confirmed`, or a held status whose
+	 * "Blocking" is `BookingRepository::BLOCKING_SQL` expressed on one row: `confirmed`, or a held status whose
 	 * TTL has not lapsed. That is exactly the set of bookings that occupy capacity, and therefore the
 	 * only set with something to release. A lapsed hold, a cancellation, a rejection, an expiry and a
 	 * finished booking all have nothing to give back.

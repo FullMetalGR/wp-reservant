@@ -10,7 +10,7 @@ use Reservant\Application\SlotConflict;
 use Reservant\Infrastructure\Db\BookingRepository;
 
 /**
- * Guest self-service on one booking (AGENTS.md section 5): read it, confirm it, cancel it, reschedule
+ * Guest self-service on one booking: read it, confirm it, cancel it, reschedule
  * it. The magic-link token is checked in the route's permission callback (`Routes::guard()`); by the
  * time a handler runs, the caller is either the booking's owner or a manager.
  */
@@ -39,7 +39,7 @@ final class BookingsController {
 		return new \WP_REST_Response( $this->presentBooking( $booking ) );
 	}
 
-	/** POST /bookings/{uuid}/confirm - the free / pay-on-site path only (section 2.3). */
+	/** POST /bookings/{uuid}/confirm - the free / pay-on-site path only. */
 	public function confirm( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		try {
 			// The token is forwarded so `booking_confirmed` can carry the guest's manage link - it is
@@ -134,7 +134,7 @@ final class BookingsController {
 		return new \WP_REST_Response( $this->presentBooking( $moved ) );
 	}
 
-	/** The request's single "now" (AGENTS.md section 7). */
+	/** The request's single "now". */
 	private function now(): \DateTimeImmutable {
 		$this->now ??= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
 		return $this->now;

@@ -4,8 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Domain\Money;
 
 /**
- * How many minor units a currency divides into (AGENTS.md section 7: "Money: integers ... Format
- * only at the presentation layer").
+ * How many minor units a currency divides into.
  *
  * Money is stored and summed in minor units throughout, so every presenter has to know where the
  * decimal point goes - and "divide by 100" is wrong for about thirty of the world's currencies.

@@ -68,7 +68,7 @@ final class OccurrenceRepository {
 
 	/**
 	 * Active occurrences of ANY event service overlapping the window, joined to their service name
-	 * (AGENTS.md Task 10 - the admin calendar's `occurrences` list, always shown regardless of the
+	 * (the admin calendar's `occurrences` list, always shown regardless of the
 	 * resource scoping applied to `bookings`: an occurrence names no staff member).
 	 *
 	 * @return list<array<string, mixed>>
@@ -99,8 +99,8 @@ final class OccurrenceRepository {
 	}
 
 	/**
-	 * The seat ids a customer may actually claim on a map: aisles and blocked cells are grid
-	 * geometry, not seats.
+	 * The seat ids a customer may claim on a map. Every stored row is claimable since the grid
+	 * editor landed - an aisle or a blocked cell is an absent tile, not a row of another kind.
 	 *
 	 * @return list<int> ascending
 	 */
@@ -108,11 +108,72 @@ final class OccurrenceRepository {
 		$p   = $this->db->prefix;
 		$ids = $this->db->get_col(
 			$this->db->prepare(
-				"SELECT id FROM {$p}reservant_seats WHERE seat_map_id = %d AND kind = 'seat' ORDER BY id ASC", // phpcs:ignore WordPress.DB.PreparedSQL
+				"SELECT id FROM {$p}reservant_seats WHERE seat_map_id = %d ORDER BY id ASC", // phpcs:ignore WordPress.DB.PreparedSQL
 				$seatMapId
 			)
 		);
 		return array_map( 'intval', $ids );
+	}
+
+	/**
+	 * `validSeatIds()` with the geometry and the price data the house assigner orders by: reading
+	 * order (`sort_row`, then `sort_col`), so "the first free run" names the same seats on every
+	 * call and an assignment failure reproduces in tests, plus each seat's zone modifier so the
+	 * assigner can put the cheapest tier first (`HoldBooking::assignSeats()`). The surcharge is
+	 * NOT resolved here - percent needs the service's base price, which is the caller's fact.
+	 *
+	 * @return list<array{id: int, sort_row: int, sort_col: int, zone_kind: string|null, zone_amount: int|null}>
+	 */
+	public function claimableSeats( int $seatMapId ): array {
+		$p    = $this->db->prefix;
+		$rows = $this->db->get_results(
+			$this->db->prepare(
+				"SELECT s.id, s.sort_row, s.sort_col, z.kind AS zone_kind, z.amount AS zone_amount
+				 FROM {$p}reservant_seats s
+				 LEFT JOIN {$p}reservant_seat_map_zones z ON z.id = s.zone_id
+				 WHERE s.seat_map_id = %d
+				 ORDER BY s.sort_row ASC, s.sort_col ASC", // phpcs:ignore WordPress.DB.PreparedSQL
+				$seatMapId
+			),
+			ARRAY_A
+		);
+		return array_map(
+			static fn ( array $row ): array => array(
+				'id'          => (int) $row['id'],
+				'sort_row'    => (int) $row['sort_row'],
+				'sort_col'    => (int) $row['sort_col'],
+				'zone_kind'   => null === $row['zone_kind'] ? null : (string) $row['zone_kind'],
+				'zone_amount' => null === $row['zone_amount'] ? null : (int) $row['zone_amount'],
+			),
+			$rows
+		);
+	}
+
+	/**
+	 * Re-derives every occurrence's capacity for every service pointing at one seat map - the
+	 * grid editor's save calls this inside its transaction so a resized map cannot leave a
+	 * future occurrence advertising the old seat count. Safe by construction: an editable map
+	 * has no blocking claims (`SeatMapRepository::hasClaims()` guards the save), and a mapped
+	 * service's bookings block only through claims, so nothing booked can be stranded by the new
+	 * number.
+	 *
+	 * @throws \RuntimeException `lock_unavailable` when the update failed at the DB level.
+	 */
+	public function rederiveCapacityForMap( int $seatMapId, int $capacity ): void {
+		$p  = $this->db->prefix;
+		$ok = $this->db->query(
+			$this->db->prepare(
+				"UPDATE {$p}reservant_occurrences o
+				 INNER JOIN {$p}reservant_services s ON s.id = o.service_id
+				 SET o.capacity = %d
+				 WHERE s.seat_map_id = %d", // phpcs:ignore WordPress.DB.PreparedSQL
+				$capacity,
+				$seatMapId
+			)
+		);
+		if ( false === $ok ) {
+			throw new \RuntimeException( 'lock_unavailable' );
+		}
 	}
 
 	/** COALESCE(SUM(i.seats),0) over items joined to bookings passing the blocking predicate. */
@@ -183,7 +244,7 @@ final class OccurrenceRepository {
 	}
 
 	/**
-	 * Every occurrence of one service, any status, admin listing order (AGENTS.md Task 12) - not
+	 * Every occurrence of one service, any status, admin listing order - not
 	 * `findForService()`'s customer-facing `status = 'active'` window filter, since the admin needs
 	 * to see a cancelled occurrence too. `booked` is `blockingSeatSum()` per row via one batched
 	 * query (`blockingSeatSums()`), never the stale `booked_seats` column.
@@ -222,7 +283,7 @@ final class OccurrenceRepository {
 	}
 
 	/**
-	 * A partial column update - only the given fields change (AGENTS.md Task 12, mirrors
+	 * A partial column update - only the given fields change (mirrors
 	 * `ServiceRepository::update()`).
 	 *
 	 * **Checked**, because it runs inside the occurrence-mutex transaction and its caller
@@ -245,11 +306,11 @@ final class OccurrenceRepository {
 	}
 
 	/**
-	 * Soft-cancel: `status = 'cancelled'`, never a physical delete (AGENTS.md Task 12) - a cancelled
+	 * Soft-cancel: `status = 'cancelled'`, never a physical delete - a cancelled
 	 * occurrence's row must survive for any booking history that already names it, unlike the
 	 * catalog's `referenced` guard on services/resources, which refuses deletion outright instead.
 	 * `WHERE status <> 'cancelled'` doubles as the affected-rows idempotency check the caller relies
-	 * on (Task 11 fix round 1 idiom): cancelling an already-cancelled row reports zero rows changed,
+	 * on: cancelling an already-cancelled row reports zero rows changed,
 	 * exactly like `ServiceRepository::delete()` reports `false` on a second call.
 	 */
 	public function cancel( int $id ): bool {
@@ -264,9 +325,59 @@ final class OccurrenceRepository {
 	}
 
 	/**
-	 * Distinct bookings currently blocking this occurrence (AGENTS.md Task 12): the PUT/DELETE
-	 * `referenced` guard's authority. `BLOCKING_SQL` already ORs `confirmed` into its own definition
-	 * (AGENTS.md section 2.1), so this is the same predicate `blockingSeatSum()` uses, counted by
+	 * Per-service date summary for the whole catalog in one grouped query:
+	 * how many occurrences a service has, how many still lie ahead of `$nowUtc`, and the start of
+	 * the nearest one - the three facts `ServicesAdminController::present()` folds into a service
+	 * payload as `occurrences_total` / `occurrences_upcoming` / `next_start_utc`. Grouped rather
+	 * than per service for the reason `blockingSeatSums()` is batched: the catalog listing asks
+	 * about every service at once and must not do that one round trip at a time.
+	 *
+	 * `start_utc >= $nowUtc` is the same boundary `findForService()` gives the public window, so
+	 * "upcoming" here and "bookable" there cannot drift apart, and `next_start_utc` is the MIN over
+	 * that same predicate - it never points at a date that has already begun.
+	 *
+	 * Cancelled occurrences are outside every figure here, `total` included. `cancel()` is a soft
+	 * UPDATE, so a called-off sitting sits in this table forever; a summary counts what still
+	 * stands, and "0 upcoming of 24" must mean the same thing whether the season finished or was
+	 * called off. The detail page still lists cancelled rows - that is `forService()`, which
+	 * deliberately takes any status.
+	 *
+	 * A service with no occurrence rows has no entry in the result; the caller supplies the
+	 * all-zero summary, the way `blockingSeatSums()` callers zero-fill.
+	 *
+	 * @return array<int, array{total: int, upcoming: int, next_start_utc: ?string}> keyed by service id
+	 */
+	public function summariesByService( string $nowUtc ): array {
+		$p         = $this->db->prefix;
+		$rows      = $this->db->get_results(
+			$this->db->prepare(
+				"SELECT service_id,
+				        COUNT(*) AS total,
+				        SUM(CASE WHEN start_utc >= %s THEN 1 ELSE 0 END) AS upcoming,
+				        MIN(CASE WHEN start_utc >= %s THEN start_utc END) AS next_start_utc
+				 FROM {$p}reservant_occurrences
+				 WHERE status = 'active'
+				 GROUP BY service_id", // phpcs:ignore WordPress.DB.PreparedSQL
+				$nowUtc,
+				$nowUtc
+			),
+			ARRAY_A
+		);
+		$summaries = array();
+		foreach ( $rows as $row ) {
+			$summaries[ (int) $row['service_id'] ] = array(
+				'total'          => (int) $row['total'],
+				'upcoming'       => (int) $row['upcoming'],
+				'next_start_utc' => null === $row['next_start_utc'] ? null : (string) $row['next_start_utc'],
+			);
+		}
+		return $summaries;
+	}
+
+	/**
+	 * Distinct bookings currently blocking this occurrence: the PUT/DELETE
+	 * `referenced` guard's authority. `BLOCKING_SQL` already ORs `confirmed` into its own definition,
+	 * so this is the same predicate `blockingSeatSum()` uses, counted by
 	 * booking rather than summed by seat - a grid booking can spread several items (one per claimed
 	 * seat) across one booking row, and this must count that as one active booking, not several.
 	 */

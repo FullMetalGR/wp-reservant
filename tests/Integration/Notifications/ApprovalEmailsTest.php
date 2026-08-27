@@ -302,8 +302,8 @@ final class ApprovalEmailsTest extends ReservantTestCase {
 
 	/**
 	 * No assigned resource (an event booking's item carries no `resource_id`) falls back to the
-	 * site admin - AGENTS.md "Approval decisions are made by admins or by the staff member assigned
-	 * to the booking." Simulated directly on the row rather than via a real event fixture: the only
+	 * site admin - approval decisions are made by admins or by the staff member assigned
+	 * to the booking. Simulated directly on the row rather than via a real event fixture: the only
 	 * thing under test is the approver-email fallback, not event booking mechanics.
 	 */
 	public function testApprovalRequestFallsBackToAdminEmailWithNoAssignedResource(): void {

@@ -13,12 +13,12 @@ use Reservant\Infrastructure\Db\ResourceRepository;
  * drifted in three ways at once. Availability drew its pool from `idsForService()` (every linked
  * row, deactivated staff included) while the hold drew from `activeIdsForService()`, so the widget
  * offered slots that only a deactivated staff member could serve and every hold on one came back
- * `no_staff`. The `reservant/chain/candidates` filter - documented in AGENTS.md section 7 as
- * narrowing which staff may serve a segment - was applied on the advisory side and nowhere else, so
+ * `no_staff`. The `reservant/chain/candidates` filter - narrowing
+ * which staff may serve a segment - was applied on the advisory side and nowhere else, so
  * a site using it to keep someone off a segment had that decision honoured in the offer and ignored
  * by the only path with authority, including auto-assignment landing on the excluded person. And
  * `idsForService()` had no join to the resources table, so a link row whose resource had been
- * deleted outright (there are no FK constraints - AGENTS.md section 4) counted as a live candidate.
+ * deleted outright (there are no FK constraints) counted as a live candidate.
  *
  * One rule, one place, both callers. A narrowing that exists on one side now cannot fail to exist on
  * the other, because there is only one side.
@@ -52,7 +52,7 @@ final class SegmentEligibility {
 		$eligible = $this->resources->activeIdsForService( $serviceId );
 
 		/**
-		 * Narrow which staff may serve this segment (AGENTS.md section 7). Applied identically on
+		 * Narrow which staff may serve this segment. Applied identically on
 		 * the availability and hold paths - this is the one call site.
 		 *
 		 * @param list<int> $eligible

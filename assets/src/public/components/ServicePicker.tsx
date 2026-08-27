@@ -38,6 +38,20 @@ export function ServicePicker( { value, onChange }: ServicePickerProps ): JSX.El
 		);
 	}
 
+	const services = data ?? [];
+
+	// An empty catalog is an ANSWER, not a loading gap: a site licensed for nothing, or one
+	// whose owner deactivated every service, sends []. Without this branch the widget is a
+	// blank panel with no words in it. Same convention as SlotGrid's and OccurrencePicker's
+	// empty states: role="status", because nothing went wrong.
+	if ( 0 === services.length ) {
+		return (
+			<p className="reservant-service-picker__empty" role="status">
+				{ __( 'There is nothing available to book right now.', 'reservant' ) }
+			</p>
+		);
+	}
+
 	return (
 		<>
 			{ null !== error && (
@@ -46,7 +60,7 @@ export function ServicePicker( { value, onChange }: ServicePickerProps ): JSX.El
 				</p>
 			) }
 			<ul className="reservant-service-picker">
-				{ ( data ?? [] ).map( ( service ) => (
+				{ services.map( ( service ) => (
 					<li key={ service.id } className="reservant-service-picker__item">
 						<button
 							type="button"

@@ -32,7 +32,7 @@ final class ResourceRepository {
 	}
 
 	/**
-	 * The staff listing (AGENTS.md Task 11): `$includeInactive = false` hides a deactivated resource.
+	 * The staff listing: `$includeInactive = false` hides a deactivated resource.
 	 *
 	 * @return list<array<string, mixed>>
 	 */
@@ -67,7 +67,7 @@ final class ResourceRepository {
 
 	/**
 	 * Whether any booking item - of any status, past or present - names this resource. The `referenced`
-	 * delete guard (AGENTS.md Task 11): a booking's history must never dangle a foreign id, so deletion is
+	 * delete guard: a booking's history must never dangle a foreign id, so deletion is
 	 * refused in favour of deactivation whenever this is true.
 	 */
 	public function isReferenced( int $id ): bool {
@@ -85,7 +85,7 @@ final class ResourceRepository {
 	 * Only reachable once `isReferenced()` is false - the caller is also expected to have already
 	 * unlinked services and cleared availability rules/exceptions via `AvailabilityRepository`.
 	 *
-	 * Returns whether a row was actually removed (AGENTS.md Task 11 fix round 1): `$wpdb->query()`
+	 * Returns whether a row was actually removed: `$wpdb->query()`
 	 * reports the number of affected rows on success, or `false` on a driver-level failure - either
 	 * way, "not exactly one row removed" must not be read by the caller as success. The caller is
 	 * expected to run this inside the same transaction as its own fresh `isReferenced()` recheck, so
@@ -111,7 +111,7 @@ final class ResourceRepository {
 	}
 
 	/**
-	 * The active staff record for a WordPress user, if any (AGENTS.md Task 10): the "own calendar" /
+	 * The active staff record for a WordPress user, if any: the "own calendar" /
 	 * "own bookings" scope a staff member is confined to. A deactivated resource is deliberately
 	 * excluded - a former staff member's WP login must not still unlock somebody else's schedule.
 	 *
@@ -145,7 +145,7 @@ final class ResourceRepository {
 		);
 	}
 
-	/** The other half of `linkService()` - a resource save replacing its `service_ids` (AGENTS.md Task 11). */
+	/** The other half of `linkService()` - a resource save replacing its `service_ids`. */
 	public function unlinkService( int $serviceId, int $resourceId ): void {
 		$p = $this->db->prefix;
 		$this->db->query(
@@ -158,7 +158,7 @@ final class ResourceRepository {
 	}
 
 	/**
-	 * The public catalog's `resources` embed (`GET /services`, AGENTS.md section 5): id and name
+	 * The public catalog's `resources` embed (`GET /services`): id and name
 	 * only, selected in SQL rather than fetched-then-unset, so the narrow projection cannot widen
 	 * by accident on a route nobody authenticates to. Bookable staff only, mirroring
 	 * `activeIdsForService()`; ordered deterministically for the same reason
@@ -223,7 +223,7 @@ final class ResourceRepository {
 		return array_map( 'intval', $ids );
 	}
 
-	/** The mirror of `idsForService()` - which services a given resource performs (AGENTS.md Task 11).
+	/** The mirror of `idsForService()` - which services a given resource performs.
 	 *
 	 * @return list<int> ascending
 	 */

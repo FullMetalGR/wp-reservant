@@ -28,23 +28,23 @@ use Reservant\Settings;
  * harness, so the decision can never leak across tests the way a latched boolean on a shared
  * instance would.
  *
- * The script/style URLs name the files the build REALLY emits, which the plan's Task 7 got wrong
- * in two places (see assets/src/public/index.tsx): its Interfaces line names `widget.css` where
- * the build emits `build/style-widget.css` - wp-scripts collects any source `style.css` into a
- * `style-<entry>` chunk - and its Step 5 expects five dependencies where `build/widget.asset.php`
- * lists exactly three handles (react-jsx-runtime, wp-element, wp-i18n; react and react-dom
- * arrive transitively through wp-element). The asset file is read dynamically, never hardcoded,
- * mirroring Admin\AdminPage.
+ * The script/style URLs name the files the build REALLY emits, two of them easy to guess wrong
+ * (see assets/src/public/index.tsx): the stylesheet is `build/style-widget.css`, never
+ * `widget.css` - wp-scripts collects any source `style.css` into a `style-<entry>` chunk - and
+ * `build/widget.asset.php` lists exactly three handles (react-jsx-runtime, wp-element, wp-i18n;
+ * react and react-dom arrive transitively through wp-element). The asset file is read dynamically,
+ * never hardcoded, mirroring Admin\AdminPage.
  */
 final class Assets {
 
 	private const HANDLE = 'reservant-widget';
 
 	/**
-	 * Task 9's block. `has_block()` detection sees it inside the queried post's content; anywhere
-	 * else (template part, reusable block, page builder) its render callback still enqueues,
-	 * because Task 9 renders through the shared MountPoint whose `render()` calls `force()` - the
-	 * render-time enqueue that closed the dead-mount-point hole for blocks detection cannot see.
+	 * The booking-widget block. `has_block()` detection sees it inside the queried post's content;
+	 * anywhere else (template part, reusable block, page builder) its render callback still
+	 * enqueues, because the block renders through the shared MountPoint whose `render()` calls
+	 * `force()` - the render-time enqueue that closed the dead-mount-point hole for blocks
+	 * detection cannot see.
 	 */
 	private const BLOCK = 'reservant/booking-widget';
 
@@ -142,7 +142,7 @@ final class Assets {
 	}
 
 	/**
-	 * The widget's boot object, consumed by the Task 11 API client as `window.reservantWidget`.
+	 * The widget's boot object, consumed by the widget bundle as `window.reservantWidget`.
 	 *
 	 * `nonce` is ALWAYS the empty string, and the client must not send an X-WP-Nonce header when
 	 * it is empty. Do not "fix" this back to `wp_create_nonce( 'wp_rest' )` for logged-in users:
@@ -172,17 +172,17 @@ final class Assets {
 	 * invalid nonce. Of the other four keys, `timezone` is the widget's shared clock spine
 	 * (BookingFlow, ManageView, SlotGrid, OccurrencePicker and RescheduleDialog all read it);
 	 * `currency`, `granularityMin` and `checkoutTtlMin` are typed on WidgetBootstrap but remain
-	 * UNREAD even now that the Task 14-16 surfaces have shipped - prices arrive denominated per
+	 * UNREAD even with every widget surface shipped - prices arrive denominated per
 	 * service and per booking, and the grid and TTL truths come back on the wire, so no surface
-	 * ever needed them. They stay in the shape for integrators and for P6+. ShortcodeTest pins
+	 * ever needed them. They stay in the shape for integrators. ShortcodeTest pins
 	 * the exact six-key shape and order.
 	 *
 	 * `checkoutTtlMin` is the site default TTL for the CHECKOUT hold class ONLY - the `pending`
-	 * status, `Settings::checkoutTtlMin()`, default 15 minutes. AGENTS.md section 2.3 defines two
+	 * status, `Settings::checkoutTtlMin()`, default 15 minutes. There are two
 	 * more hold classes with much longer TTLs (`awaiting_approval` ~48 h, `awaiting_payment`
 	 * ~24 h, both service- or settings-configurable), and a booking on a `requires_approval`
-	 * service is held for the approval TTL, not this one. The shipped countdown (BookingFlow,
-	 * Task 14) therefore anchors on `hold_expires_at` from the `POST /holds` response - the
+	 * service is held for the approval TTL, not this one. The shipped countdown (BookingFlow)
+	 * therefore anchors on `hold_expires_at` from the `POST /holds` response - the
 	 * authority for the hold actually created - and reads this key not at all. A countdown driven
 	 * by this number would tick 15 minutes to zero and block confirm while an approval hold lives
 	 * on for two days.

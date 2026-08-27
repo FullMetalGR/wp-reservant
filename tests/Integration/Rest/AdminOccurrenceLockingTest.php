@@ -13,8 +13,8 @@ use Reservant\Rest\Admin\OccurrencesAdminController;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `OccurrencesAdminController` PUT/DELETE take the occurrence mutex (AGENTS.md section 2.2 - "event
- * items use the occurrence row itself as the mutex") before their guards read.
+ * `OccurrencesAdminController` PUT/DELETE take the occurrence mutex (event
+ * items use the occurrence row itself as the mutex) before their guards read.
  *
  * WHAT THESE TESTS PROVE: that the lock is acquired, that it is acquired INSIDE the write
  * transaction, that it precedes the guard reads it exists to make meaningful, and that it precedes

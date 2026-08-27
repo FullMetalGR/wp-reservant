@@ -12,8 +12,8 @@ use Reservant\Infrastructure\Db\LockKey;
 use Reservant\Settings;
 
 /**
- * Owner approval of a booking that required it (AGENTS.md "Approval queue"). Where the approval
- * lands depends on whether there is money to collect (section 2.3): a free/onsite booking goes
+ * Owner approval of a booking that required it. Where the approval
+ * lands depends on whether there is money to collect: a free/onsite booking goes
  * straight to `confirmed`, while an `online` booking with a provider able to take payment goes to
  * `awaiting_payment` - the order is created and the guest is emailed the payment link, and the paid
  * order confirms the booking through `Integrations\WooCommerce\OrderObserver`, never through this
@@ -22,7 +22,7 @@ use Reservant\Settings;
  *
  * Runs under the section-2.2 locks, the same ones a hold takes (`CancelBooking`'s shape). For a
  * HUMAN approval that looks like belt and braces: `approvable()` demands a hold that has not
- * lapsed, and a live `awaiting_approval` hold is already blocking (section 2.1), so confirming it
+ * lapsed, and a live `awaiting_approval` hold is already blocking, so confirming it
  * consumes no capacity that was not already consumed. `Jobs::timeout()` breaks exactly that
  * assumption on purpose: for `on_approval_timeout = auto_approve` it synthesizes
  * `$nowUtc = hold_expires_at - 1 second`, so this use case is reached AFTER the hold really lapsed,
@@ -53,8 +53,7 @@ use Reservant\Settings;
  *
  * `GuardedWrite` bumps `rev` on every transition it runs, and this use case needs it for a reason
  * worth keeping written down: on the timeout path a lapsed hold is not in the free/busy mask and a
- * confirmed booking is, so the mask cache key (`reservant_resource_days.rev`, AGENTS.md section 2.4
- * step 6) must move.
+ * confirmed booking is, so the mask cache key (`reservant_resource_days.rev`) must move.
  *
  * This is also the one of the four transitions that does NOT release its seat claims - the booking
  * is going ahead. `GuardedWrite` derives that from the target status
@@ -117,7 +116,7 @@ final class ApproveBooking {
 		// writes it, and the provider's availability is a property of the request, not the row.
 		// Everything a rival could have changed - the status itself - is re-decided by the guard
 		// under the lock. Landing on `awaiting_payment` re-arms the hold: `AwaitingPayment` is a
-		// held status (section 2.1), so the slot stays blocked while the payment-link window
+		// held status, so the slot stays blocked while the payment-link window
 		// (`Settings::paymentTtlHours()`) runs, and the existing sweeper reclaims it if the money
 		// never arrives - `BookingRepository::expiredHeldIds()` already selects `awaiting_payment`
 		// rows, so payment expiry needs no machinery of its own.
@@ -157,7 +156,7 @@ final class ApproveBooking {
 	 * Create the one order this booking pays and announce the link - POST-COMMIT, all of it.
 	 *
 	 * The booking is `awaiting_payment` by the time this runs, and an order write is an external
-	 * side effect that must never sit inside Reservant's transaction (section 2.2: hooks fire after
+	 * side effect that must never sit inside Reservant's transaction (hooks fire after
 	 * commit and no listener may throw - the same rule binds this block, which runs in the same
 	 * position). So nothing here may turn the committed approval into a failure report: any
 	 * `\Throwable` - `WooPaymentProvider::createOrder()` refusing, the id write failing, a provider

@@ -1,56 +1,18 @@
 import { useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import { Button, CheckboxControl, Notice, Spinner } from '../components/ui';
-import { useResources, useSaveResource, useServices } from '../api/queries';
+import { useResources } from '../api/queries';
 import type { Resource } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
-import { useToasts } from '../components/Toasts';
-import { errorMessage } from '../../shared';
-import { BlackoutPanel, isBlackoutFormDirty, useBlackouts } from './staff/blackouts';
-import { DeleteStaffConfirm, useStaffDeleteFlow } from './staff/deleteFlow';
-import { StaffEditorDrawer } from './staff/StaffEditorDrawer';
-import { useStaffForm } from './staff/useStaffForm';
-
-interface StaffListView {
-	visibleResources: Resource[];
-	inactiveCount: number;
-	selected: Resource | null;
-}
-
-/**
- * What the table shows for a given catalog answer. `visibleResources` is a VIEW filter over the
- * full catalog `useResources()` returns (inactive rows included), not a fetch filter - the same
- * shape `ServicesScreen` uses, and for the same reason: without it a deactivated staff member is
- * unreachable, so the Status select that deactivated them (rendered only for a row selected from
- * this table) can never put them back. The `id === selectedId` clause keeps the row being edited
- * from vanishing the moment a deactivation's refetch lands - under the open drawer, and after it
- * closes, a row that disappears reads as a deletion the admin never asked for.
- *
- * `selected` is deliberately NOT kept in sync with `resourcesQuery.data` via an effect:
- * react-query refetches the list in the background (e.g. `refetchOnWindowFocus`), and an effect
- * keyed on the selected row would silently overwrite unsaved local edits (rules mid-build, a
- * service just ticked) the moment that refetch lands. The form is seeded ONLY by an explicit
- * `selectResource()` call (a row click, or a save's own `onSuccess` re-selecting the saved row) -
- * never by a background data change underneath an open, unsaved form (see `useStaffForm`).
- */
-function staffListView( data: Resource[] | undefined, showInactive: boolean, selectedId: number | null ): StaffListView {
-	const resources = data ?? [];
-	return {
-		visibleResources: resources.filter(
-			( resource ) => showInactive || 'active' === resource.status || resource.id === selectedId
-		),
-		inactiveCount: resources.filter( ( resource ) => 'inactive' === resource.status ).length,
-		selected: resources.find( ( resource ) => resource.id === selectedId ) ?? null,
-	};
-}
+import { BlackoutPanel, useBlackouts } from './staff/blackouts';
+import { StaffDetailPage } from './staff/StaffDetailPage';
 
 interface StaffTableProps {
 	resources: Resource[];
-	selectedId: number | null;
 	onSelect: ( resource: Resource ) => void;
 }
 
-function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
+function StaffTable( { resources, onSelect }: StaffTableProps ) {
 	if ( 0 === resources.length ) {
 		return (
 			<div className="rv-panel rv-empty">
@@ -62,6 +24,20 @@ function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
 
 	return (
 		<div className="rv-tablewrap">
+			{ /* The list-screen head every catalog card carries: what this table is, and how many
+			     rows it is showing. The count is of VISIBLE rows - with inactive staff hidden it
+			     agrees with what is on screen, and the checkbox above already says how many more
+			     are hidden. */ }
+			<div className="rv-panel__head">
+				<h2 className="rv-panel__title">{ __( 'Staff', 'reservant' ) }</h2>
+				<span className="rv-panel__meta">
+					{ sprintf(
+						/* translators: %d: how many staff members the table is showing. */
+						_n( '%d staff member', '%d staff members', resources.length, 'reservant' ),
+						resources.length
+					) }
+				</span>
+			</div>
 			<table className="rv-table">
 				<thead>
 					<tr>
@@ -76,20 +52,10 @@ function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
 				</thead>
 				<tbody>
 					{ resources.map( ( resource ) => (
-						<tr
-							key={ resource.id }
-							className={
-								resource.id === selectedId ? 'rv-table__row--pick rv-table__row--selected' : 'rv-table__row--pick'
-							}
-							onClick={ () => onSelect( resource ) }
-						>
+						<tr key={ resource.id } className="rv-table__row--pick" onClick={ () => onSelect( resource ) }>
 							<td className="rv-num">{ resource.id }</td>
 							<td>
-								<RowSelectButton
-									label={ resource.name }
-									isSelected={ resource.id === selectedId }
-									onSelect={ () => onSelect( resource ) }
-								/>
+								<RowSelectButton label={ resource.name } onSelect={ () => onSelect( resource ) } />
 							</td>
 							<td className="rv-mono">{ resource.email ?? '' }</td>
 							<td>
@@ -106,117 +72,84 @@ function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
 }
 
 /**
- * The staff catalog screen (Task 16 brief): a table plus an edit form (identity, the linked WP user
- * via a core `/wp/v2/users?search=` combobox, a services checklist, a 7-row weekly rules editor with
- * multiple windows per weekday, and the resource's own exceptions list with delete), plus a
- * business-wide blackouts panel, plus the delete-or-deactivate flow `ServicesScreen` established:
- * deleting a staff member the booking history still names answers 409 `referenced`
- * (`ResourcesAdminController::destroy()`), rendered here as an inline suggestion to deactivate
- * instead (`PUT {status: 'inactive'}`, which the guard never blocks).
- *
- * The editor lives in a right-hand drawer (the `ServicesScreen`/`SeatMapsScreen` pattern) rather
- * than below the table, with Save pinned in the footer so the 7-day rules editor - the longest
- * form in the admin - cannot scroll the primary action away. Unlike the services drawer it STAYS
- * OPEN after a save: the per-resource blackout panel only exists for a PERSISTED row (the
- * `null !== selected` gate below), so the FIRST save of a new staff member is what makes the
- * second half of the editor appear - hours, save, vacation dates is one onboarding motion, and a
- * drawer that closed on save would slam shut at exactly the moment the blackout panel became
- * available. Re-seeding form and baseline from the server's answer keeps a close right after a
- * landed save from prompting about changes that are not, in fact, unsaved.
- *
- * The screen keeps only what ties its pieces together: which row is selected, whether the drawer
- * is up, and the close guard. The form state and dirty-tracking live in `useStaffForm`, the two
- * blackout panels in `useBlackouts`/`BlackoutPanel`, the delete-or-deactivate flow in
- * `useStaffDeleteFlow`, and the drawer body in `StaffEditorDrawer` (all under `./staff/`).
+ * The hash id resolved to its page: the create form (`#/new`), a staff member's own page, or the
+ * not-found notice - the same detail-only hash convention `ServicesScreen` rides
+ * (`App.parseHash`), so a staff member's editor is a PAGE exactly the way a service's is. That is
+ * the settled uniformity ruling: every Set up record edits on a full page with named sections and
+ * a sticky save bar; modals belong to the Today side's transient acts (a booking's detail, the
+ * manual booking) that overlay a screen an operator is coming straight back to.
  */
-export function StaffScreen() {
-	const { addToast } = useToasts();
+function StaffDetailRoute( { id }: { id: string } ) {
 	const resourcesQuery = useResources();
-	const servicesQuery = useServices();
-	const saveResource = useSaveResource();
-	const editor = useStaffForm();
 
-	// `selectedId` outlives the drawer deliberately: it is the list's highlight as well as the
-	// editor's target, so the row just edited stays marked after the drawer closes. `editorOpen`
-	// is its own flag - "a row is highlighted" and "the editor is up" stopped being one fact the
-	// moment the editor could be dismissed on its own.
-	const [ editorOpen, setEditorOpen ] = useState( false );
-	const [ selectedId, setSelectedId ] = useState< number | null >( null );
+	if ( 'new' === id ) {
+		return <StaffDetailPage resource={ null } />;
+	}
+
+	if ( resourcesQuery.isLoading ) {
+		return <Spinner />;
+	}
+	if ( resourcesQuery.isError ) {
+		return (
+			<Notice status="error" isDismissible={ false }>
+				{ __( 'Could not load staff.', 'reservant' ) }
+			</Notice>
+		);
+	}
+
+	const resource = ( resourcesQuery.data ?? [] ).find( ( row ) => row.id === Number( id ) );
+	if ( undefined === resource ) {
+		return (
+			<div className="rv-stack">
+				<div>
+					<Button variant="link" onClick={ () => ( window.location.hash = '' ) }>
+						{ __( 'Back to the list', 'reservant' ) }
+					</Button>
+				</div>
+				<Notice status="warning" isDismissible={ false }>
+					{ __( 'No staff member with this id.', 'reservant' ) }
+				</Notice>
+			</div>
+		);
+	}
+
+	return <StaffDetailPage resource={ resource } />;
+}
+
+export interface StaffScreenProps {
+	/** The detail hash's id, from `App.parseHash` - absent on the bare list URL. */
+	id?: string;
+}
+
+export function StaffScreen( { id }: StaffScreenProps ) {
+	// Branch before any hook: the list and a detail page each own their own hook set, and the
+	// route key App puts on the error boundary remounts this component when the hash id changes.
+	if ( undefined !== id ) {
+		return <StaffDetailRoute id={ id } />;
+	}
+	return <StaffList />;
+}
+
+/**
+ * The staff catalog screen (Task 16 brief): the roster table plus the business-wide blackout
+ * panel. Everything about ONE staff member - identity, the linked WP user, services, weekly
+ * rules, per-member exceptions, deletion - lives on their own page now (`StaffDetailPage`); a row
+ * routes there, exactly as a services row routes to its service. The business-wide dates stay
+ * here because they are not any one member's fact - they close the whole business.
+ */
+function StaffList() {
+	const resourcesQuery = useResources();
 	const [ showInactive, setShowInactive ] = useState( false );
 
-	const blackouts = useBlackouts( selectedId );
-	const deleteFlow = useStaffDeleteFlow( {
-		selectedId,
-		saveResource,
-		onDeleted: () => {
-			// Deletion is the one save-shaped action after which the stay-open rule makes no
-			// sense: the record the drawer was editing no longer exists, so the drawer closes
-			// and the selection clears rather than highlighting a row that is gone.
-			setSelectedId( null );
-			setEditorOpen( false );
-		},
-		onDeactivated: () => setEditorOpen( false ),
-	} );
+	// The list's own blackout scope: business-wide only, so no resource id.
+	const blackouts = useBlackouts( null );
 
-	const { visibleResources, inactiveCount, selected } = staffListView( resourcesQuery.data, showInactive, selectedId );
-
-	function selectResource( resource: Resource ): void {
-		setSelectedId( resource.id );
-		editor.seedFrom( resource );
-		// The blackout add form (in `useBlackouts`) is deliberately left alone: a save's
-		// `onSuccess` funnels through here, and wiping a half-typed blackout date because an
-		// unrelated rename was saved would be this screen discarding input nobody dismissed.
-		deleteFlow.clearConflict();
-		setEditorOpen( true );
-	}
-
-	function startNew(): void {
-		setSelectedId( null );
-		editor.reset();
-		deleteFlow.clearConflict();
-		setEditorOpen( true );
-	}
-
-	/**
-	 * Every user-initiated way out of the drawer - Escape, backdrop, the X - funnels through here.
-	 * Two guards, the `ServicesScreen` pair:
-	 *
-	 * The delete confirm is its own `Modal`, and every `Modal` listens for Escape on the document
-	 * with no stack awareness, so one keypress would otherwise dismiss the confirm AND the drawer
-	 * under it - taking the form the admin was still inside along with it. While the confirm is
-	 * up, the drawer ignores close requests; the confirm's own listener still runs and closes just
-	 * itself.
-	 *
-	 * A drawer dismisses on accidents the old always-on-screen form could not have, so unsaved
-	 * input is guarded by a prompt rather than discarded silently. `window.confirm` deliberately
-	 * (the `ServicesScreen` rationale): it is synchronous and adds no Escape listener of its own,
-	 * so it cannot re-enter the overlay stacking problem the first guard exists for. The
-	 * half-typed blackout form counts as dirty too - "Add date" was never pressed, so closing is
-	 * the only thing that can lose it.
-	 */
-	function requestCloseEditor(): void {
-		if ( deleteFlow.confirmOpen ) {
-			return;
-		}
-		const dirty = editor.isDirty() || isBlackoutFormDirty( blackouts.resourceForm );
-		if ( dirty && ! window.confirm( __( 'Discard unsaved changes to this staff member?', 'reservant' ) ) ) {
-			return;
-		}
-		setEditorOpen( false );
-	}
-
-	function handleSave(): void {
-		saveResource.mutate( editor.savePayload( selectedId ), {
-			onSuccess: ( saved ) => {
-				addToast( __( 'Staff member saved.', 'reservant' ) );
-				// The drawer stays open (see the class docblock); `selectResource` re-seeds the
-				// form AND the baseline from the server's answer, so what is on screen is what
-				// is stored and an immediate close never prompts.
-				selectResource( saved );
-			},
-			onError: ( error ) => addToast( errorMessage( error ), 'error' ),
-		} );
-	}
+	const resources = resourcesQuery.data ?? [];
+	// A VIEW filter, not a fetch filter - `useResources()` returns the full roster, inactive rows
+	// included, which is what keeps deactivation a two-way door: a resting row can be listed,
+	// opened, and flipped back to Active from its own page.
+	const visibleResources = resources.filter( ( resource ) => showInactive || 'active' === resource.status );
+	const inactiveCount = resources.filter( ( resource ) => 'inactive' === resource.status ).length;
 
 	return (
 		<div className="rv-stack">
@@ -227,9 +160,11 @@ export function StaffScreen() {
 			) }
 			{ resourcesQuery.isLoading && <Spinner /> }
 
-			<Button variant="primary" onClick={ startNew }>
-				{ __( 'New staff member', 'reservant' ) }
-			</Button>
+			<div>
+				<Button variant="primary" onClick={ () => ( window.location.hash = '#/new' ) }>
+					{ __( 'New staff member', 'reservant' ) }
+				</Button>
+			</div>
 
 			<CheckboxControl
 				__nextHasNoMarginBottom
@@ -242,42 +177,39 @@ export function StaffScreen() {
 				onChange={ setShowInactive }
 			/>
 
-			<StaffTable resources={ visibleResources } selectedId={ selectedId } onSelect={ selectResource } />
+			<StaffTable
+				resources={ visibleResources }
+				onSelect={ ( resource ) => {
+					// The row routes to the member's own page - the detail-only hash convention
+					// (`App.parseHash`), exactly as a services row routes to its service.
+					window.location.hash = `#/${ resource.id }`;
+				} }
+			/>
 
-			{ editorOpen && (
-				<StaffEditorDrawer
-					selectedId={ selectedId }
-					selected={ selected }
-					services={ servicesQuery.data }
-					editor={ editor }
-					blackouts={ blackouts }
-					deleteFlow={ deleteFlow }
-					isSaving={ saveResource.isPending }
-					onSave={ handleSave }
-					onRequestClose={ requestCloseEditor }
-				/>
-			) }
-
-			{ /* Stacking is the stylesheet's ruling, not this file's: `.rv-overlay--centre`
-			     declares `z(modal)`, above the drawer's `z(drawer)`, so this confirm paints on
-			     top wherever it renders - it no longer rents its place from sibling order. */ }
-			{ deleteFlow.confirmOpen && (
-				<DeleteStaffConfirm onConfirm={ deleteFlow.deleteNow } onCancel={ deleteFlow.closeConfirm } />
-			) }
-
-			<div className="rv-stack rv-stack--tight" data-testid="staff-business-blackouts">
-				<h2>{ __( 'Business-wide blackouts', 'reservant' ) }</h2>
-				<BlackoutPanel
-					errorText={ __( 'Could not load business-wide blackout dates.', 'reservant' ) }
-					query={ blackouts.businessQuery }
-					form={ blackouts.businessForm }
-					onChangeForm={ blackouts.patchBusinessForm }
-					onSubmit={ blackouts.addBusinessBlackout }
-					onDelete={ blackouts.removeBusinessBlackout }
-					addBusy={ blackouts.addPending }
-					removeBusy={ blackouts.removePending }
-				/>
-			</div>
+			{ /* A real card, not a loose heading over loose rows: the head names the section and
+			     its scope, the body holds the dates and the add form. The scope meta earns its place
+			     because the SAME list-and-form also renders on a member's page scoped to one person -
+			     these are the dates that close the whole business. `.rv-form` caps the body's content
+			     the way the Settings sections are capped, while the card itself still spans the
+			     screen like the table above it. */ }
+			<section className="rv-panel" data-testid="staff-business-blackouts">
+				<div className="rv-panel__head">
+					<h2 className="rv-panel__title">{ __( 'Business-wide blackouts', 'reservant' ) }</h2>
+					<span className="rv-panel__meta">{ __( 'Applies to all staff', 'reservant' ) }</span>
+				</div>
+				<div className="rv-panel__body rv-form rv-stack rv-stack--tight">
+					<BlackoutPanel
+						errorText={ __( 'Could not load business-wide blackout dates.', 'reservant' ) }
+						query={ blackouts.businessQuery }
+						form={ blackouts.businessForm }
+						onChangeForm={ blackouts.patchBusinessForm }
+						onSubmit={ blackouts.addBusinessBlackout }
+						onDelete={ blackouts.removeBusinessBlackout }
+						addBusy={ blackouts.addPending }
+						removeBusy={ blackouts.removePending }
+					/>
+				</div>
+			</section>
 		</div>
 	);
 }

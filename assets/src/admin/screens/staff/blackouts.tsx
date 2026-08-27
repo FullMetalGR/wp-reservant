@@ -20,18 +20,7 @@ function blankBlackoutForm(): BlackoutFormState {
 	return { date: '', closedAllDay: true, startTime: '09:00', endTime: '17:00', reason: '' };
 }
 
-/**
- * Whether the blackout add form holds anything a dismissal would throw away. Compared against the
- * BLANK form, not an open-time baseline: the form resets to blank after every successful add, so
- * blank is the only state in which nothing typed is pending.
- */
-export function isBlackoutFormDirty( form: BlackoutFormState ): boolean {
-	const blank = blankBlackoutForm();
-	return ( Object.keys( blank ) as ( keyof BlackoutFormState )[] ).some( ( key ) => form[ key ] !== blank[ key ] );
-}
-
 interface ExceptionsListProps {
-	title: string;
 	exceptions: AvailabilityExceptionListItem[];
 	onDelete: ( exception: AvailabilityExceptionListItem ) => void;
 	isBusy: boolean;
@@ -44,25 +33,34 @@ interface ExceptionsListProps {
  * `date` and times through `formatDay`/`formatClock`, never `formatWhen`: these are site-local
  * wall-clock values with no instant in them, and a timezone conversion applied here would shift
  * a closure onto the wrong day for any site whose timezone is not the reader's machine's.
+ *
+ * The list carries no heading of its own: both places it renders already name it - the panel head
+ * on the Staff screen, the "Exceptions" heading in the drawer - and a second title directly under
+ * either was saying the same thing twice. Each row spreads the date against its Delete so the
+ * action sits on the line it removes rather than trailing the text at whatever width the date
+ * happens to end.
  */
-function ExceptionsList( { title, exceptions, onDelete, isBusy, isLoading }: ExceptionsListProps ) {
+function ExceptionsList( { exceptions, onDelete, isBusy, isLoading }: ExceptionsListProps ) {
 	return (
 		<div className="rv-stack rv-stack--tight">
-			<h4>{ title }</h4>
 			{ isLoading && <Spinner /> }
-			{ ! isLoading && 0 === exceptions.length && <p>{ __( 'No dates on record.', 'reservant' ) }</p> }
-			<ul>
-				{ exceptions.map( ( exception ) => (
-					<li key={ exception.id }>
-						{ null === exception.start_time
-							? formatDay( exception.date )
-							: `${ formatDay( exception.date ) } (${ formatClock( exception.start_time ) }-${ formatClock( exception.end_time ?? '' ) })` }
-						<Button variant="tertiary" isBusy={ isBusy } onClick={ () => onDelete( exception ) }>
-							{ __( 'Delete', 'reservant' ) }
-						</Button>
-					</li>
-				) ) }
-			</ul>
+			{ ! isLoading && 0 === exceptions.length && <p className="rv-faint">{ __( 'No dates on record.', 'reservant' ) }</p> }
+			{ 0 < exceptions.length && (
+				<ul className="rv-stack rv-stack--tight">
+					{ exceptions.map( ( exception ) => (
+						<li key={ exception.id } className="rv-row rv-row--spread">
+							<span>
+								{ null === exception.start_time
+									? formatDay( exception.date )
+									: `${ formatDay( exception.date ) } (${ formatClock( exception.start_time ) }-${ formatClock( exception.end_time ?? '' ) })` }
+							</span>
+							<Button variant="link" isBusy={ isBusy } onClick={ () => onDelete( exception ) }>
+								{ __( 'Delete', 'reservant' ) }
+							</Button>
+						</li>
+					) ) }
+				</ul>
+			) }
 		</div>
 	);
 }
@@ -75,22 +73,37 @@ interface AddExceptionFormProps {
 }
 
 /**
- * The blackout add row. `DateField`/`TimeField` here since the drawer move: the wire wants
+ * The blackout add form. `DateField`/`TimeField` here since the drawer move: the wire wants
  * `date` as `YYYY-MM-DD` and the two times as `HH:mm` (`ResourcesAdminController::
  * sanitizeException()` - a regex on each), which is exactly what both fields emit; the native
  * inputs they replace rendered the READER's locale, so the same site showed two admins two
  * different date orders.
+ *
+ * Laid out as the house pair grid rather than the single `.rv-row` it used to be: that row
+ * centre-aligned labelled fields, a bare checkbox and a button, three controls of three different
+ * heights, so nothing in it lined up with anything else. The grid ranks like with like - two
+ * labelled fields per row, the checkbox and the button on lines of their own - and it is the same
+ * shape at the panel's width on the Staff screen and at the drawer's inside the editor.
  */
 function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFormProps ) {
 	return (
-		<div className="rv-row">
-			<DateField
-				__next40pxDefaultSize
-				__nextHasNoMarginBottom
-				label={ __( 'Date', 'reservant' ) }
-				value={ form.date }
-				onChange={ ( value ) => onChange( { date: value } ) }
-			/>
+		<div className="rv-stack rv-stack--tight">
+			<div className="rv-grid--pair">
+				<DateField
+					__next40pxDefaultSize
+					__nextHasNoMarginBottom
+					label={ __( 'Date', 'reservant' ) }
+					value={ form.date }
+					onChange={ ( value ) => onChange( { date: value } ) }
+				/>
+				<TextControl
+					__next40pxDefaultSize
+					__nextHasNoMarginBottom
+					label={ __( 'Reason (note only, not stored)', 'reservant' ) }
+					value={ form.reason }
+					onChange={ ( value ) => onChange( { reason: value } ) }
+				/>
+			</div>
 			<CheckboxControl
 				__nextHasNoMarginBottom
 				label={ __( 'Closed all day', 'reservant' ) }
@@ -98,7 +111,7 @@ function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFor
 				onChange={ ( value ) => onChange( { closedAllDay: value } ) }
 			/>
 			{ ! form.closedAllDay && (
-				<>
+				<div className="rv-grid--pair">
 					<TimeField
 						__next40pxDefaultSize
 						__nextHasNoMarginBottom
@@ -113,15 +126,8 @@ function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFor
 						value={ form.endTime }
 						onChange={ ( value ) => onChange( { endTime: value } ) }
 					/>
-				</>
+				</div>
 			) }
-			<TextControl
-				__next40pxDefaultSize
-				__nextHasNoMarginBottom
-				label={ __( 'Reason (note only, not stored)', 'reservant' ) }
-				value={ form.reason }
-				onChange={ ( value ) => onChange( { reason: value } ) }
-			/>
 			<Button variant="secondary" disabled={ '' === form.date.trim() } isBusy={ isBusy } onClick={ onSubmit }>
 				{ __( 'Add date', 'reservant' ) }
 			</Button>
@@ -154,7 +160,6 @@ export function BlackoutPanel( { errorText, query, form, onChangeForm, onSubmit,
 				</Notice>
 			) }
 			<ExceptionsList
-				title={ __( 'Blackout dates', 'reservant' ) }
 				exceptions={ query.data ?? [] }
 				onDelete={ onDelete }
 				isBusy={ removeBusy }

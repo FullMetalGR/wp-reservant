@@ -5,7 +5,7 @@ namespace Reservant\Tests\Integration\Rest;
 
 use Reservant\Cli\FixtureCommand;
 use Reservant\Domain\Availability\AvailabilityRule;
-use Reservant\Domain\Seating\SeatMapSpec;
+use Reservant\Domain\Seating\SeatMapLayout;
 use Reservant\Rest\Errors;
 use Reservant\Infrastructure\Db\AvailabilityRepository;
 use Reservant\Infrastructure\Db\OccurrenceRepository;
@@ -15,7 +15,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The public API surface (AGENTS.md section 5). Requests go through `rest_do_request()` so the registered
+ * The public API surface. Requests go through `rest_do_request()` so the registered
  * routes, their `args` schemas and their permission callbacks are all exercised - not just the
  * controller methods.
  */
@@ -633,12 +633,41 @@ final class RestApiTest extends ReservantTestCase {
 
 	// ---------------------------------------------------------------- seats
 
-	public function test_occurrence_seats_lists_the_grid_and_its_claims(): void {
+	public function test_occurrence_seats_lists_the_grid_its_zones_and_its_claims(): void {
 		global $wpdb;
 		$seatMaps = new SeatMapRepository( $wpdb );
-		$spec     = 'rows A-B, 4 per row';
-		$mapId    = $seatMaps->insert( 'Hall', $spec );
-		$seatIds  = $seatMaps->insertSeats( $mapId, SeatMapSpec::parse( $spec )->seats() );
+		// Rows A-B, four per row, with row A painted "Front +10%": the picker's whole diet in
+		// one payload - geometry, a legend with RESOLVED prices, and the blocking claims.
+		$seats = array();
+		for ( $row = 0; $row < 2; $row++ ) {
+			for ( $col = 0; $col < 4; $col++ ) {
+				$seats[] = array(
+					'row'  => $row,
+					'col'  => $col,
+					'zone' => 0 === $row ? 0 : null,
+				);
+			}
+		}
+		$layout  = SeatMapLayout::fromPayload(
+			array(
+				'grid'  => array(
+					'rows' => 2,
+					'cols' => 4,
+				),
+				'zones' => array(
+					array(
+						'name'         => 'Front',
+						'palette_slot' => 1,
+						'kind'         => 'percent',
+						'amount'       => 10,
+					),
+				),
+				'seats' => $seats,
+			)
+		);
+		$mapId   = $seatMaps->insert( 'Hall', $layout->gridRows, $layout->gridCols );
+		$zoneIds = $seatMaps->insertZones( $mapId, $layout->zones );
+		$seatIds = $seatMaps->insertSeats( $mapId, $layout->seats, $zoneIds );
 
 		$eventId = ( new ServiceRepository( $wpdb ) )->insert(
 			array( 'name' => 'GridShow', 'type' => 'event', 'price_minor' => 1000, 'payment_mode' => 'onsite', 'seat_map_id' => $mapId, 'capacity' => 8 )
@@ -656,8 +685,28 @@ final class RestApiTest extends ReservantTestCase {
 		$response = $this->request( 'GET', "/reservant/v1/occurrences/{$occId}/seats" );
 		self::assertSame( 200, $response->get_status() );
 		$data = $response->get_data();
+
+		self::assertSame( array( 'rows' => 2, 'cols' => 4 ), $data['grid'] );
 		self::assertCount( 8, $data['seats'] );
-		self::assertSame( 'A1', $data['seats'][0]['seat_label'] );
+		// Wire shape {id, row, col, label, zone_id} - `named` is editor state and stays off
+		// this route on purpose.
+		self::assertSame( 'A1', $data['seats'][0]['label'] );
+		self::assertSame( 0, $data['seats'][0]['row'] );
+		self::assertSame( 0, $data['seats'][0]['col'] );
+		self::assertSame( $zoneIds[0], $data['seats'][0]['zone_id'] );
+		self::assertNull( $data['seats'][4]['zone_id'] );
+		self::assertArrayNotHasKey( 'named', $data['seats'][0] );
+
+		// The legend resolves percent against THIS service's base: 10% of 10.00 is 1.00.
+		self::assertCount( 1, $data['zones'] );
+		$zone = $data['zones'][0];
+		self::assertSame( 'Front', $zone['name'] );
+		self::assertSame( 1, $zone['palette_slot'] );
+		self::assertSame( 'percent', $zone['kind'] );
+		self::assertSame( 10, $zone['amount'] );
+		self::assertSame( 100, $zone['surcharge_minor'] );
+		self::assertSame( 1100, $zone['price_minor'] );
+
 		self::assertSame( array( $seatIds[0] ), $data['claimed'] );
 
 		self::assertSame( 404, $this->request( 'GET', '/reservant/v1/occurrences/999999/seats' )->get_status() );

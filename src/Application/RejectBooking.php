@@ -8,18 +8,18 @@ use Reservant\Infrastructure\Db\BookingRepository;
 use Reservant\Infrastructure\Db\LockKey;
 
 /**
- * Owner refusal of a booking that required approval (AGENTS.md "Approval queue"). Releases the
+ * Owner refusal of a booking that required approval. Releases the
  * seat claims a rejected booking was holding, the same as a cancellation does.
  *
- * Which is why it runs under the same section-2.2 locks and bumps the same revision as
+ * Which is why it runs under the same locks and bumps the same revision as
  * `CancelBooking` and `ExpireHolds`: `awaiting_approval` -> `rejected` moves the booking out of the
- * blocking predicate (section 2.1) and frees its seat claims, so it is a capacity RELEASE, and a
+ * blocking predicate and frees its seat claims, so it is a capacity RELEASE, and a
  * release is a write to the slot exactly as an acquisition is.
  *
  * Nothing here can overbook - freeing capacity can only make a concurrent hold more conservative
  * than it needed to be, and the unique `(occurrence_id, seat_claim)` index backstops the seats
- * regardless. The exposure is the free/busy mask: `reservant_resource_days.rev` is its cache key
- * (AGENTS.md section 2.4 step 6), so a rejection that does not bump it leaves the released slot
+ * regardless. The exposure is the free/busy mask: `reservant_resource_days.rev` is its cache key,
+ * so a rejection that does not bump it leaves the released slot
  * cached busy - the owner refuses a 10:00 request and 10:00 never comes back on the widget. `rev`
  * has no reader yet, which makes this latent rather than live today, and precisely the kind of
  * defect that is unfindable once the reader lands three releases later.

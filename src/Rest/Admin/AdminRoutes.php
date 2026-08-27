@@ -4,17 +4,20 @@ declare( strict_types=1 );
 namespace Reservant\Rest\Admin;
 
 use Reservant\Domain\Enum\BookingStatus;
+use Reservant\Domain\Enum\ServiceType;
+use Reservant\Licensing\Feature;
+use Reservant\Licensing\SiteEntitlements;
 use Reservant\Rest\Routes;
 
 /**
- * Every `reservant/v1/admin/*` route (AGENTS.md Task 10), registered from `Rest\Routes::register()`
+ * Every `reservant/v1/admin/*` route, registered from `Rest\Routes::register()`
  * alongside the public surface. Authenticated as an ordinary WordPress user (`X-WP-Nonce`, core
  * REST cookie auth) - there is no guest credential on this namespace, unlike the public one.
  *
  * Cancel/no_show/complete require `reservant_manage_bookings` outright; approve/reject only need
  * `reservant_approve_bookings` (a staff member has this without the former, and is confined to
- * their own resource inside the controller - AGENTS.md section 10, "Approval decisions are made by
- * admins or by the staff member assigned to the booking"). The calendar and availability reads
+ * their own resource inside the controller - approval decisions are made by
+ * admins or by the staff member assigned to the booking). The calendar and availability reads
  * accept either capability, since a staff member's own-schedule view has to be able to see what is
  * free as well as what is booked.
  *
@@ -32,8 +35,8 @@ use Reservant\Rest\Routes;
  * `readCatalog()` or `calendarAccess()`, and every booking-lifecycle route stays on
  * `manageBookings()` / `approveBookings()`. So an unlicensed site loses the ability to change its
  * setup and keeps everything else: the calendar, the bookings list, approve, reject, cancel,
- * reschedule, manual booking, and the whole public surface. AGENTS.md section 5 states the policy
- * and `AdminGuard::configureSite()` states why the lifecycle in particular is exempt.
+ * reschedule, manual booking, and the whole public surface.
+ * `AdminGuard::configureSite()` states why the lifecycle in particular is exempt.
  *
  * The rule is "write verb on a configuration route", not "route that looks like configuration":
  * `POST /admin/bookings` is a write on this namespace and is deliberately NOT gated - a manual
@@ -53,13 +56,14 @@ final class AdminRoutes {
 		$availability = new AvailabilityAdminController( $this->db );
 		$services     = new ServicesAdminController( $this->db );
 		$resources    = new ResourcesAdminController( $this->db );
+		$openingHours = new OpeningHoursAdminController( $this->db );
 		$occurrences  = new OccurrencesAdminController( $this->db );
 		$seatMaps     = new SeatMapsAdminController( $this->db );
 		$settings     = new SettingsAdminController();
 		$license      = new LicenseAdminController();
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings',
 			array(
 				array(
@@ -76,8 +80,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings/' . self::UUID,
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -87,8 +91,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings/' . self::UUID . '/approve',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -98,8 +102,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings/' . self::UUID . '/reject',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -114,8 +118,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings/' . self::UUID . '/cancel',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -125,8 +129,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings/' . self::UUID . '/no_show',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -136,8 +140,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/bookings/' . self::UUID . '/complete',
 			array(
 				'methods'             => \WP_REST_Server::CREATABLE,
@@ -147,8 +151,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/calendar',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -171,8 +175,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/availability',
 			array(
 				'methods'             => \WP_REST_Server::READABLE,
@@ -204,8 +208,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/services',
 			array(
 				array(
@@ -222,8 +226,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/services/' . self::ID,
 			array(
 				array(
@@ -247,8 +251,36 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		// No id in the path, and always registered whatever the packaging. The
+		// SECTION that renders this moves - it belongs to `appointments`, and relocates onto the
+		// Staff screen once that addon is bought - but when the business is open is a fact about the
+		// business rather than a feature, and a site that lapses must not lose the record of it.
+		self::route(
+			null,
+			'/admin/opening-hours',
+			array(
+				array(
+					'methods'             => \WP_REST_Server::READABLE,
+					'callback'            => array( $openingHours, 'show' ),
+					'permission_callback' => array( $guard, 'manageSettings' ),
+				),
+				array(
+					'methods'             => \WP_REST_Server::EDITABLE,
+					'callback'            => array( $openingHours, 'update' ),
+					'permission_callback' => array( $guard, 'configureSite' ),
+				),
+			)
+		);
+
+		// The one path registered in two calls, because its verbs have different owners.
+		// The LISTING is floor: losing the staff addon removes the ability to make more staff,
+		// never the record of who was sold - a lapsed site's bookings still name these rows, and the
+		// SPA's entitlement-or-loaded-rows rule needs them exactly when the entitlement is gone. It
+		// leaks nothing either way, since every site lists at least the implicit business member.
+		// Making MORE staff is what the addon sells, so the write verb keeps its owner; WordPress
+		// merges the two registrations into one route.
+		self::route(
+			null,
 			'/admin/resources',
 			array(
 				array(
@@ -257,6 +289,13 @@ final class AdminRoutes {
 					'permission_callback' => array( $guard, 'readCatalog' ),
 					'args'                => self::includeInactiveArgs(),
 				),
+			)
+		);
+
+		self::route(
+			Feature::Staff,
+			'/admin/resources',
+			array(
 				array(
 					'methods'             => \WP_REST_Server::CREATABLE,
 					'callback'            => array( $resources, 'create' ),
@@ -265,8 +304,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			Feature::Staff,
 			'/admin/resources/' . self::ID,
 			array(
 				array(
@@ -290,8 +329,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			Feature::Staff,
 			'/admin/resources/' . self::ID . '/exceptions',
 			array(
 				array(
@@ -309,8 +348,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/exceptions',
 			array(
 				array(
@@ -337,8 +376,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			Feature::Events,
 			'/admin/occurrences',
 			array(
 				array(
@@ -360,8 +399,22 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		// Registered before the `{id}` route purely for readability - "batch" can never match
+		// `self::ID`'s digits-only pattern, so the two cannot shadow one another either way.
+		self::route(
+			Feature::Events,
+			'/admin/occurrences/batch',
+			array(
+				array(
+					'methods'             => \WP_REST_Server::CREATABLE,
+					'callback'            => array( $occurrences, 'createBatch' ),
+					'permission_callback' => array( $guard, 'configureSite' ),
+				),
+			)
+		);
+
+		self::route(
+			Feature::Events,
 			'/admin/occurrences/' . self::ID,
 			array(
 				array(
@@ -379,8 +432,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			Feature::SeatMaps,
 			'/admin/seat-maps',
 			array(
 				array(
@@ -396,8 +449,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			Feature::SeatMaps,
 			'/admin/seat-maps/' . self::ID,
 			array(
 				array(
@@ -421,8 +474,8 @@ final class AdminRoutes {
 			)
 		);
 
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/settings',
 			array(
 				array(
@@ -442,8 +495,8 @@ final class AdminRoutes {
 		// purpose: this is the route that makes a lapsed license active again, so gating it on an
 		// active license would leave an unlicensed site with no way back. See
 		// `LicenseAdminController`.
-		register_rest_route(
-			Routes::NS,
+		self::route(
+			null,
 			'/admin/license',
 			array(
 				array(
@@ -478,6 +531,35 @@ final class AdminRoutes {
 		);
 	}
 
+	/**
+	 * Registers a route, unless a feature OWNS it and this site has not bought that feature.
+	 *
+	 * The owner is declared beside the path at every call site, and `null` says "shared" out loud,
+	 * so the decision is visible where the route is written rather than in a table somewhere else.
+	 * A path table kept in step by hand fails OPEN on a typo - the route stays registered and
+	 * nobody notices - where a missing argument here is a fatal at the moment it is written.
+	 *
+	 * Withholding registration means WordPress answers its own `rest_no_route` 404, so there is no
+	 * guard to write, none to forget, and nothing that says what the site did not buy. Only eight of
+	 * these 22 routes have an owner: appointments own NONE of them, living instead in
+	 * `/admin/services` with `type=appointment`, `/admin/availability` and `/admin/bookings`, all
+	 * shared. That is why the boundary needs its second half, a controller check on an unentitled
+	 * type arriving in a shared route's BODY.
+	 *
+	 * Ownership sits on the registration CALL, not on the path, and one path uses that: the
+	 * `/admin/resources` collection registers in two calls because its verbs have different owners
+	 * (owned by VERB rather than by path).
+	 *
+	 * @param array<mixed> $args Exactly what `register_rest_route()` takes.
+	 */
+	private static function route( ?Feature $owner, string $path, array $args ): void {
+		if ( null !== $owner && ! SiteEntitlements::current( new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) )->allows( $owner ) ) {
+			return;
+		}
+
+		register_rest_route( Routes::NS, $path, $args );
+	}
+
 	/** @return array<string, array<string, mixed>> */
 	private static function searchArgs(): array {
 		return array(
@@ -492,6 +574,14 @@ final class AdminRoutes {
 			'status'      => array(
 				'default'           => '',
 				'validate_callback' => array( self::class, 'isStatusOrEmpty' ),
+			),
+			// Narrows the list to one booking type - the server half of the bookings screen's
+			// segmented control. Server-side because the list is paged server-side: a client-side
+			// cut would filter within a page and leave `total` and the pager counting rows the
+			// owner cannot reach.
+			'type'        => array(
+				'default'           => '',
+				'validate_callback' => array( self::class, 'isServiceTypeOrEmpty' ),
 			),
 			'resource_id' => array(
 				'default'           => 0,
@@ -549,6 +639,17 @@ final class AdminRoutes {
 	/** @param mixed $value */
 	public static function isDateOrEmpty( $value ): bool {
 		return '' === $value || Routes::isDate( $value );
+	}
+
+	/** @param mixed $value */
+	public static function isServiceTypeOrEmpty( $value ): bool {
+		if ( '' === $value ) {
+			return true;
+		}
+		if ( ! is_string( $value ) ) {
+			return false;
+		}
+		return null !== ServiceType::tryFrom( $value );
 	}
 
 	/** @param mixed $value */

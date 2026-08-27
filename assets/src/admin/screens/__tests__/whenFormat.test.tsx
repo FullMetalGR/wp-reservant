@@ -6,13 +6,13 @@ import type { ReactElement } from 'react';
 import { apiFetch } from '../../api/client';
 import type { BookingDetail, Service } from '../../api/types';
 import { ToastProvider } from '../../components/Toasts';
-import { BookingDrawer } from '../BookingDrawer';
+import { BookingModal } from '../BookingModal';
 import { BookingsScreen } from '../BookingsScreen';
-import { ManualBookingDrawer } from '../ManualBookingDrawer';
+import { ManualBookingModal } from '../ManualBookingModal';
 
 /**
  * The site's `date_format`/`time_format` on the Bookings surfaces. The "When" column and the
- * drawer's item table used to render `toLocaleString()` - the READER's browser locale, seconds
+ * dialog's item table used to render `toLocaleString()` - the READER's browser locale, seconds
  * and all - so these tests hold both surfaces to the format the OWNER stored, across two
  * different stored values per option: a single value cannot tell "reads the option" apart from
  * "hardcodes the output that happens to match".
@@ -114,6 +114,37 @@ beforeEach( () => {
 	mockedApiFetch.mockImplementation( respond );
 } );
 
+/** The one appointment service the wizard's default-segment effect will land on. */
+function serviceFixture(): Service {
+	return {
+		id: 1,
+		name: 'Haircut',
+		description: '',
+		type: 'appointment',
+		duration_min: 30,
+		processing_time_min: 0,
+		buffer_before_min: 0,
+		buffer_after_min: 0,
+		capacity: 1,
+		seat_map_id: null,
+		price_minor: 2500,
+		currency: 'EUR',
+		payment_mode: 'onsite',
+		requires_approval: false,
+		approval_hold_hours: 48,
+		on_approval_timeout: 'expire',
+		cancel_window_hours: 24,
+		reschedule_window_hours: 24,
+		lead_time_min: 0,
+		horizon_days: 60,
+		wc_product_id: null,
+		has_active_bookings: false,
+		status: 'active',
+		created_at: '2026-01-01 00:00:00',
+		updated_at: '2026-01-01 00:00:00',
+	};
+}
+
 describe( 'the Bookings list "When" column', () => {
 	it.each( [
 		[ 'd/m/Y', 'H:i', '10/08/2026 12:00' ],
@@ -126,13 +157,13 @@ describe( 'the Bookings list "When" column', () => {
 	} );
 } );
 
-describe( 'the booking drawer item table', () => {
+describe( 'the booking dialog item table', () => {
 	it.each( [
 		[ 'd/m/Y', 'H:i', '10/08/2026 12:00', '10/08/2026 12:30' ],
 		[ 'F j, Y', 'g:i a', 'August 10, 2026 12:00 pm', 'August 10, 2026 12:30 pm' ],
 	] )( 'renders Start and End as %s %s says - the same spelling the list gives the same instant', async ( dateFormat, timeFormat, start, end ) => {
 		prime( dateFormat, timeFormat );
-		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ () => undefined } /> );
+		renderWithClient( <BookingModal uuid="uuid-1" onClose={ () => undefined } /> );
 
 		expect( await screen.findByText( start ) ).toBeInTheDocument();
 		expect( screen.getByText( end ) ).toBeInTheDocument();
@@ -165,43 +196,54 @@ describe( 'the Bookings From/To filters', () => {
 	} );
 } );
 
-describe( 'the manual booking drawer date', () => {
-	it( 'is the DateField, rendering the site date_format over a yyyy-MM-dd value', async () => {
+describe( 'the manual booking wizard date', () => {
+	it( 'spells the date on the strip the way date_format says, over the machine value', async () => {
 		prime( 'd/m/Y', 'H:i' );
-		renderWithClient( <ManualBookingDrawer onClose={ () => undefined } initialDate="2026-12-24" /> );
-		await screen.findByLabelText( 'Customer name' );
+		// The wizard opens on services, so the strip's Date & time entry is the one visible
+		// record of the prefilled date - and it must carry both spellings: the site format on
+		// the face, the machine value on the DOM (the DateField trigger trick).
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } initialDate="2026-12-24" /> );
+		await screen.findByLabelText( 'Service' );
 
-		const trigger = screen.getByLabelText( 'Date' );
-		// The popover picker, not a native input: the site format on the face, the machine value
-		// on the DOM.
-		expect( trigger ).toHaveAttribute( 'aria-haspopup', 'dialog' );
-		expect( trigger ).toHaveTextContent( '24/12/2026' );
-		expect( trigger ).toHaveValue( '2026-12-24' );
+		const whenEntry = screen.getByLabelText( 'Date & time' );
+		expect( whenEntry ).toHaveTextContent( '24/12/2026' );
+		expect( whenEntry ).toHaveValue( '2026-12-24' );
 	} );
 
-	it( 'lands a cleared date back on a real day - this drawer cannot mean anything by "no date"', async () => {
+	it( 'picking a day on the when panel moves the strip - and there is never "no date" to mean', async () => {
 		prime( 'd/m/Y', 'H:i' );
-		// A date no test run's "today" can ever be, so the "moved off it" assertion below can
-		// never accidentally hold true by the calendar.
-		renderWithClient( <ManualBookingDrawer onClose={ () => undefined } initialDate="1999-01-04" /> );
-		await screen.findByLabelText( 'Customer name' );
+		// The when panel is one Continue in, so this walk needs a completable chain - a catalog
+		// with one bookable service the default-service effect can land on.
+		mockedApiFetch.mockImplementation( ( path ) => {
+			if ( String( path ).startsWith( '/admin/services' ) ) {
+				return Promise.resolve( { services: [ serviceFixture() ] } );
+			}
+			return respond( String( path ) );
+		} );
+		// A date no test run's "today" can ever be, so the month grid deterministically opens on
+		// January 1999 and the mid-month "15" below can never be an adjacent-month duplicate.
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } initialDate="1999-01-04" /> );
+		const forward = await screen.findByRole( 'button', { name: 'Continue' } );
+		await waitFor( () => expect( forward ).not.toBeDisabled() );
+		fireEvent.click( forward );
 
-		fireEvent.click( screen.getByRole( 'button', { name: 'Clear' } ) );
+		// The panel's grid is `required` single-select: a day can be moved but never unselected,
+		// which is what replaced the old field's Clear-falls-back-to-today rule structurally.
+		fireEvent.click( screen.getByText( '15' ) );
 
-		// Not empty, and not the cleared date either: the field falls back to the site's today.
-		const value = ( screen.getByLabelText( 'Date' ) as HTMLButtonElement ).value;
-		expect( value ).toMatch( /^\d{4}-\d{2}-\d{2}$/ );
-		expect( value ).not.toBe( '1999-01-04' );
+		const whenEntry = screen.getByLabelText( 'Date & time' );
+		expect( whenEntry ).toHaveValue( '1999-01-15' );
+		expect( whenEntry ).toHaveTextContent( '15/01/1999' );
 	} );
 } );
 
-describe( 'the booking drawer audit trail', () => {
+describe( 'the booking dialog audit trail', () => {
 	it.each( [
 		[ 'd/m/Y', 'H:i', '06/08/2026 10:15' ],
 		[ 'F j, Y', 'g:i a', 'August 6, 2026 10:15 am' ],
 	] )( 'renders created_at as %s %s says, not as the raw wire string', async ( dateFormat, timeFormat, expected ) => {
 		prime( dateFormat, timeFormat );
-		renderWithClient( <BookingDrawer uuid="uuid-1" onClose={ () => undefined } /> );
+		renderWithClient( <BookingModal uuid="uuid-1" onClose={ () => undefined } /> );
 
 		// The entry's timestamp goes through the same seam as the Start/End cells: site formats,
 		// site timezone (07:15 UTC is 10:15 in Athens that August), no seconds.
@@ -210,37 +252,7 @@ describe( 'the booking drawer audit trail', () => {
 	} );
 } );
 
-describe( 'the manual booking drawer slot buttons', () => {
-	/** The one appointment service the drawer's default-segment effect will land on. */
-	function serviceFixture(): Service {
-		return {
-			id: 1,
-			name: 'Haircut',
-			description: '',
-			type: 'appointment',
-			duration_min: 30,
-			processing_time_min: 0,
-			buffer_before_min: 0,
-			buffer_after_min: 0,
-			capacity: 1,
-			seat_map_id: null,
-			price_minor: 2500,
-			currency: 'EUR',
-			payment_mode: 'onsite',
-			requires_approval: false,
-			approval_hold_hours: 48,
-			on_approval_timeout: 'expire',
-			cancel_window_hours: 24,
-			reschedule_window_hours: 24,
-			lead_time_min: 0,
-			horizon_days: 60,
-			wc_product_id: null,
-			status: 'active',
-			created_at: '2026-01-01 00:00:00',
-			updated_at: '2026-01-01 00:00:00',
-		};
-	}
-
+describe( 'the manual booking wizard slot buttons', () => {
 	beforeEach( () => {
 		mockedApiFetch.mockImplementation( ( path ) => {
 			if ( String( path ).startsWith( '/admin/services' ) ) {
@@ -263,8 +275,28 @@ describe( 'the manual booking drawer slot buttons', () => {
 		[ 'F j, Y', 'g:i a', '12:00 pm' ],
 	] )( 'labels each slot the way time_format %s %s says - one clock with the calendar gutter', async ( dateFormat, timeFormat, expected ) => {
 		prime( dateFormat, timeFormat );
-		renderWithClient( <ManualBookingDrawer onClose={ () => undefined } initialDate="2026-08-10" /> );
+		// The slots live one Continue in, on the when panel, and that Continue unlocks once the
+		// default-service effect completes the chain from the fetched catalog.
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } initialDate="2026-08-10" /> );
+		const forward = await screen.findByRole( 'button', { name: 'Continue' } );
+		await waitFor( () => expect( forward ).not.toBeDisabled() );
+		fireEvent.click( forward );
 
 		expect( await screen.findByRole( 'button', { name: expected } ) ).toBeInTheDocument();
+	} );
+
+	it( 'the summary spells the time as a span - start to the end the chain geometry computes', async () => {
+		prime( 'd/m/Y', 'H:i' );
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } initialDate="2026-08-10" /> );
+		const forward = await screen.findByRole( 'button', { name: 'Continue' } );
+		await waitFor( () => expect( forward ).not.toBeDisabled() );
+		fireEvent.click( forward );
+		fireEvent.click( await screen.findByRole( 'button', { name: '12:00' } ) );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Continue' } ) );
+
+		// A 30-minute Haircut from 12:00: the customer-facing end is 12:30 (`chainSpanMinutes`
+		// mirrors `HoldBooking::segmentGeometry`), and the summary says both readings so the
+		// operator knows when the chair frees up, not only when the customer arrives.
+		expect( screen.getByText( '12:00 - 12:30' ) ).toBeInTheDocument();
 	} );
 } );

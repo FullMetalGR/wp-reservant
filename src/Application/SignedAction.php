@@ -4,8 +4,8 @@ declare( strict_types=1 );
 namespace Reservant\Application;
 
 /**
- * HMAC-signed one-click approve/reject links (AGENTS.md "Approval holds": "Owner emails carry
- * one-click signed approve/reject links so the decision never requires a wp-admin login").
+ * HMAC-signed one-click approve/reject links, carried by owner emails so the decision never
+ * requires a wp-admin login.
  *
  * Pure PHP - no WordPress functions, so it is unit-tested with no WP bootstrap at all. The secret
  * is always injected by the caller; `Admin\ApprovalActionEndpoint` is the only caller in this

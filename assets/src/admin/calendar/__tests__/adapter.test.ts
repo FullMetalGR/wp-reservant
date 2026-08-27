@@ -198,7 +198,7 @@ describe( 'toEvents', () => {
 		expect( events.map( ( event ) => event.resourceId ) ).toEqual( [ 5, 6 ] );
 	} );
 
-	it( 'emits an occurrence event with resourceId null and a capacity-aware title', () => {
+	it( 'emits an occurrence event with resourceId null and the booked/capacity count as its own field', () => {
 		const occurrence: CalendarOccurrence = {
 			id: 42,
 			service_id: 9,
@@ -216,7 +216,11 @@ describe( 'toEvents', () => {
 			id: 'occurrence:42',
 			kind: 'occurrence',
 			resourceId: null,
-			title: 'Yoga class (6/10)',
+			// The count rides its own field, not a parenthesis in the title: the title
+			// ellipsises on a narrow block, and the count is the figure the grid pins to the
+			// block's corner (`EventContent`).
+			title: 'Yoga class',
+			count: { booked: 6, capacity: 10 },
 			status: 'open',
 		} );
 		expect( event?.start ).toEqual( utcToSite( '2026-06-02 08:00:00', tz ) );
@@ -246,7 +250,9 @@ describe( 'toEvents', () => {
 			capacity: 10,
 			remaining: 10,
 		};
-		expect( toEvents( [], [ occurrence ], tz )[ 0 ]?.title ).toBe( 'Event (0/10)' );
+		const [ event ] = toEvents( [], [ occurrence ], tz );
+		expect( event?.title ).toBe( 'Event' );
+		expect( event?.count ).toEqual( { booked: 0, capacity: 10 } );
 	} );
 
 	it( 'returns an empty list for no bookings and no occurrences', () => {

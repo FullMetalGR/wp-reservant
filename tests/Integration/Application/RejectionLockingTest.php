@@ -7,14 +7,14 @@ use Reservant\Application\RejectBooking;
 use Reservant\Infrastructure\Db\OccurrenceRepository;
 
 /**
- * `RejectBooking` runs under the section-2.2 locks, in the codebase-wide lock order, and bumps the
+ * `RejectBooking` runs under the slot mutexes, in the codebase-wide lock order, and bumps the
  * mask revision - the same protocol its siblings `CancelBooking` and `ExpireHolds` follow, and for
  * the same reason: `awaiting_approval` -> `rejected` leaves the blocking predicate and frees the
  * booking's seat claims, which is a write to the slot exactly as an acquisition is.
  *
  * WHAT THESE TESTS PROVE: that the mutex is taken inside the transaction and before the bookings
- * row, and that `reservant_resource_days.rev` - the free/busy mask cache key (AGENTS.md section 2.4
- * step 6) - is bumped inside that same transaction. The revision assertions are the important ones:
+ * row, and that `reservant_resource_days.rev` - the free/busy mask cache
+ * key - is bumped inside that same transaction. The revision assertions are the important ones:
  * `rev` has no reader today, so the missing bump was invisible, and would have surfaced as "the
  * owner rejects a 10:00 request and 10:00 never comes back on the widget" only once the reader
  * landed, several releases after the cause. All of these fail against the unlocked version.
