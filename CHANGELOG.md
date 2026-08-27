@@ -13,6 +13,10 @@ There is no 0.5.1 and no 0.5.2. Neither was ever released; the project went from
 * **A loading list no longer claims to be empty.** The catalog screens used to show their
   "No services yet" / "No staff yet" / "No seat maps yet" panel beside the spinner while the
   list was still on its way; the empty state now waits for the list's actual answer.
+* **An opted-in purge removes the zones table too.** Zones added a fourteenth database table,
+  but the uninstall handler's deliberately hand-kept list still named thirteen: deleting the
+  plugin with "remove all data on uninstall" ticked would have left `reservant_seat_map_zones`
+  behind. The list is back in step with the schema.
 * **Seat maps are painted, not typed.** The text spec ("rows A-J, 12 per row, aisle after 6") is
   gone: a seat map's page is now a grid you paint - toggle tiles on and off, drag to sweep, and
   any shape a room takes (a centre aisle, a U, a head table) is just the tiles you leave dark.
