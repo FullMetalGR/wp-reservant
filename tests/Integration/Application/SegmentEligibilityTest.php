@@ -147,7 +147,7 @@ final class SegmentEligibilityTest extends ReservantTestCase {
 
 	public function test_a_link_row_whose_resource_was_deleted_is_not_a_candidate(): void {
 		global $wpdb;
-		// There are no FK constraints on `reservant_service_resource` (AGENTS.md section 4), so a row
+		// There are no FK constraints on `reservant_service_resource`, so a row
 		// deleted by any path other than the guarded admin route leaves its link behind. The
 		// unfiltered pool counted that orphan as a bookable staff member.
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}reservant_resources WHERE id = %d", $this->staffB ) ); // phpcs:ignore WordPress.DB.PreparedSQL

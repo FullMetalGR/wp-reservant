@@ -47,7 +47,9 @@ final class EmailCatalog {
 			'booking_rescheduled' => __( 'Customer: your booking has moved', 'reservant' ),
 			'booking_cancelled'   => __( 'Customer: your booking was cancelled', 'reservant' ),
 			'booking_expired'     => __( 'Customer: your booking request expired', 'reservant' ),
-			'booking_reminder'    => __( 'Customer: reminder before the appointment', 'reservant' ),
+			// "Booking", never "appointment" - the reminder fires for events too, and this list is
+			// the single source of these labels, so the neutral wording is one edit (ticket 15).
+			'booking_reminder'    => __( 'Customer: reminder before the booking', 'reservant' ),
 			'approval_request'    => __( 'Approver: a booking needs your decision', 'reservant' ),
 			'approval_nag'        => __( 'Approver: reminder that a booking is still waiting', 'reservant' ),
 			'booking_approved'    => __( 'Customer: your booking was approved', 'reservant' ),

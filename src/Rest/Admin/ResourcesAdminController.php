@@ -13,23 +13,23 @@ use Reservant\Rest\Errors;
 use Reservant\Rest\Input;
 
 /**
- * `reservant/v1/admin/resources` CRUD, plus availability exceptions (Task 11): staff, the services
+ * `reservant/v1/admin/resources` CRUD, plus availability exceptions: staff, the services
  * each performs (`service_ids`), their weekly rules, and date-specific overrides.
  *
  * `service_ids` and `rules` are replace-all-per-save, but only when the key is present in the body -
  * a bare `{status:'inactive'}` PUT (the deactivate guard rail) omits both and so leaves links and
- * rules untouched. Rule replacement goes through `TransactionRunner` (AGENTS.md Task 11: "resource
- * save replaces rules atomically") - old row ids never survive a save, by deleting every existing row
+ * rules untouched. Rule replacement goes through `TransactionRunner` - a resource save replaces
+ * rules atomically: old row ids never survive a save, by deleting every existing row
  * before inserting the replacement set inside one transaction.
  *
  * Exceptions are managed on their own routes rather than embedded in the resource body:
  * `POST|DELETE /admin/resources/{id}/exceptions` for a resource's own, `POST|DELETE /admin/exceptions`
- * for business-wide (`resource_id` NULL - AGENTS.md section 4). DELETE matches by shape (`date` plus
+ * for business-wide (`resource_id` NULL). DELETE matches by shape (`date` plus
  * whether `start_time`/`end_time` were given) rather than by row id, since the body is the same
  * `{date,start_time?,end_time?,reason?}` shape POST accepts; `reason` is accepted for forward
  * compatibility but not persisted - the schema carries no such column.
  *
- * `GET /admin/exceptions` (Task 16b gap-filler: Task 11 shipped POST|DELETE here but no listing, so
+ * `GET /admin/exceptions` (a latecomer: POST|DELETE shipped here with no listing, so
  * the admin blackouts panel could not reload what it had already added) reads through
  * `AvailabilityRepository::exceptionsForResource()` - business-wide rows only
  * when `resource_id` is absent/0, one resource's own rows when given. It is now the ONLY way a
@@ -141,8 +141,8 @@ final class ResourcesAdminController {
 	/**
 	 * The cheap check happens first, outside any transaction, purely to give an ordinary caller a
 	 * fast 404/409 without ever opening one. The check that actually matters runs again as the FIRST
-	 * statement inside `TransactionRunner::run()` (AGENTS.md Task 11 fix round 1, mirroring section
-	 * 2.2's re-validate-under-lock pattern): under InnoDB REPEATABLE READ a fresh transaction's
+	 * statement inside `TransactionRunner::run()` (the
+	 * re-validate-under-lock pattern): under InnoDB REPEATABLE READ a fresh transaction's
 	 * snapshot is established at its first read, so this recheck sees anything a concurrent
 	 * `HoldBooking` committed in the gap between the outer check and here. The whole cascade (recheck,
 	 * unlink, rule/exception cleanup, physical delete) is one transaction, so a mid-cascade failure
@@ -372,10 +372,14 @@ final class ResourcesAdminController {
 	}
 
 	/**
+	 * Public because `OpeningHoursAdminController` is the second caller: a site without the staff
+	 * addon edits the same weekly rules through `/admin/opening-hours`, and two copies of this
+	 * validation would be two definitions of what a legal week is.
+	 *
 	 * @return list<AvailabilityRule>
 	 * @throws \InvalidArgumentException
 	 */
-	private static function sanitizeRules( mixed $raw ): array {
+	public static function sanitizeRules( mixed $raw ): array {
 		if ( ! is_array( $raw ) ) {
 			throw new \InvalidArgumentException( '"rules" must be a list of {weekday, start_time, end_time}.' );
 		}
@@ -449,12 +453,15 @@ final class ResourcesAdminController {
 
 	/**
 	 * Delete every existing rule row by id, then insert the replacement set, inside one transaction -
-	 * "resource save replaces rules atomically" (AGENTS.md Task 11): old row ids never survive, and a
+	 * the save replaces rules atomically: old row ids never survive, and a
 	 * failure partway through leaves the previous rules intact rather than half-replaced.
+	 *
+	 * Public for the same reason `sanitizeRules()` is: `/admin/opening-hours` writes the implicit
+	 * staff member's week and must replace it exactly as atomically as a staff save does.
 	 *
 	 * @param list<AvailabilityRule> $rules
 	 */
-	private static function replaceRules( \wpdb $db, int $resourceId, array $rules ): void {
+	public static function replaceRules( \wpdb $db, int $resourceId, array $rules ): void {
 		$availability = new AvailabilityRepository( $db );
 		( new TransactionRunner( $db ) )->run(
 			static function () use ( $availability, $resourceId, $rules ): void {
@@ -498,8 +505,7 @@ final class ResourcesAdminController {
 	 * `index()` (the list) so both ever answer the same `Resource` shape - a row missing either is
 	 * exactly the bug this method exists to make impossible to reintroduce one call site at a time.
 	 *
-	 * `exceptions` was a third association here and is deliberately gone (Task 17's dead-type polish,
-	 * completed): no client reads it. `StaffScreen`'s blackout panels load through `GET
+	 * `exceptions` was a third association here and is deliberately gone: no client reads it. `StaffScreen`'s blackout panels load through `GET
 	 * /admin/exceptions` (`indexExceptions()`) instead - a request scoped to exactly the rows being
 	 * shown and invalidated on its own - and the `Resource` TypeScript type dropped the field to
 	 * match. Since `index()` began running EVERY row through this helper, keeping it meant a third

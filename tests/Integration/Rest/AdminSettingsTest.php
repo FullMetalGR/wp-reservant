@@ -7,7 +7,7 @@ use Reservant\Admin\Capabilities;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `reservant/v1/admin/settings` (Task 13b, plan gap-filler - AGENTS.md interface table names
+ * `reservant/v1/admin/settings` (Task 13b, plan gap-filler - the planned interface names
  * GET|PUT /admin/settings but no Task 1-17 brief ever claimed it; see the P4 ledger entry for Task
  * 13's implementer flagging the gap).
  *

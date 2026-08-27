@@ -24,7 +24,7 @@ final class BookingPayloadTest extends ReservantTestCase {
 
 	/**
 	 * Columns that must never reach any caller. `id` is the surrogate key the wire has no use for;
-	 * `manage_token_hash` is the stored half of the guest credential (AGENTS.md section 5).
+	 * `manage_token_hash` is the stored half of the guest credential.
 	 */
 	private const WITHHELD = array( 'id', 'manage_token_hash' );
 

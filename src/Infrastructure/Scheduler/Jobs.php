@@ -12,14 +12,14 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Licensing\Providers as LicenseProviders;
 
 /**
- * Every Action Scheduler callback this plugin owns: the approval flow's `NAG` and `TIMEOUT`
- * (AGENTS.md "Approval holds"), the recurring hold `SWEEP`, the booking `REMINDER`, and the daily
+ * Every Action Scheduler callback this plugin owns: the approval flow's `NAG` and `TIMEOUT`,
+ * the recurring hold `SWEEP`, the booking `REMINDER`, and the daily
  * `LICENSE` re-check.
  *
  * Each booking callback re-reads the booking and no-ops unless it is still in the status the timer
  * was set for - the scheduled timestamp and the moment the queue runner actually fires can be
  * minutes apart, and a human (or another job) may have decided the booking in between. That race is
- * not an error: it is the expected, benign outcome the brief calls out explicitly for `TIMEOUT` and
+ * not an error: it is the expected, benign outcome for `TIMEOUT` and
  * `NAG` alike.
  *
  * Those callbacks are also allowed to THROW, and `ExpireHolds`'s docblock documents why that is the
@@ -44,7 +44,7 @@ final class Jobs {
 	}
 
 	/**
-	 * Fires `reservant/approval/nag` with the current snapshot - Task 9 attaches the mailer there.
+	 * Fires `reservant/approval/nag` with the current snapshot - `ApprovalEmails` attaches the mailer there.
 	 * No state changes here at all; a nag either reaches a listener or it does not.
 	 */
 	public static function nag( string $uuid, int $percent ): void {
@@ -60,8 +60,8 @@ final class Jobs {
 	 * The owner's decision window closed without a human answering it. `on_approval_timeout`
 	 * decides what happens next, and it is read from the *first approval-requiring segment* of the
 	 * chain, not blindly from item 0: a chain is approval-gated the moment any one segment demands
-	 * it (AGENTS.md section 2.3), so that segment's service is the one whose policy governs the
-	 * container as a whole. The job payload carries only `uuid` (brief-mandated shape), so this is
+	 * it, so that segment's service is the one whose policy governs the
+	 * container as a whole. The job payload carries only `uuid`, so this is
 	 * re-derived here rather than threaded through as a scheduling-time argument.
 	 *
 	 * `expire`: reuse `ExpireHolds`'s own terminal transition for exactly this one booking, rather
@@ -125,7 +125,7 @@ final class Jobs {
 	 * `\Throwable`, not `\RuntimeException`: a validator implementation filtered in by a site is
 	 * third-party code on a scheduled path, and whatever it throws must not become this plugin's
 	 * failed action. The exception goes to `reservant/error`, the documented channel for swallowed
-	 * failures (AGENTS.md section 7), so it is visible rather than silent.
+	 * failures, so it is visible rather than silent.
 	 */
 	public static function licenseRecheck(): void {
 		try {

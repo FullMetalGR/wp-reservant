@@ -1,6 +1,6 @@
 import { useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, Modal, Notice, Spinner, TextControl } from '@wordpress/components';
+import { Button, CheckboxControl, Modal, Notice, Spinner, TextControl } from '../components/ui';
 import {
 	useActivateLicense,
 	useDeactivateLicense,
@@ -9,9 +9,12 @@ import {
 	useSettings,
 } from '../api/queries';
 import { bootConfig } from '../boot';
+import { entitled } from '../entitlements';
+import { formatWhen } from '../format';
+import { OpeningHoursSection } from './settings/OpeningHoursSection';
 import type { LicenseState, LicenseStatus, SettingsPayload } from '../api/types';
 import { useToasts } from '../components/Toasts';
-import { errorMessage, utcToSite } from '../../shared';
+import { errorMessage } from '../../shared';
 
 /**
  * A TTL field is only ever meaningful as a positive whole number - `SettingsAdminController`'s own
@@ -30,7 +33,7 @@ const TTL_ERROR = __( 'Must be a positive whole number.', 'reservant' );
  * `approval_ttl_hours` is live: `HoldBooking::holdExpiresAt()` falls back to it for a service that
  * stores no `approval_hold_hours` of its own. `payment_ttl_hours` is live too: `ApproveBooking`
  * writes it into the payment hold when approving an online booking, and the sweeper reclaims the
- * slot when the window lapses unpaid (AGENTS.md section 6).
+ * slot when the window lapses unpaid.
  */
 const APPROVAL_TTL_HELP = __(
 	'Default window for approval holds. A service with its own approval window overrides this.',
@@ -52,8 +55,11 @@ function isNonNegativeIntString( value: string ): boolean {
 
 const LEAD_ERROR = __( 'Must be zero or a positive whole number.', 'reservant' );
 
+// "Booking", never "appointment": the reminder fires for events too, and the wording is neutral
+// ONCE rather than varied by packaging (ticket 15) - copy that changes with the entitlement set
+// means a string a test asserts differs per site for no gain.
 const REMINDER_HELP = __(
-	'How long before the appointment a reminder is sent. Zero switches reminders off.',
+	'How long before the booking a reminder is sent. Zero switches reminders off.',
 	'reservant'
 );
 
@@ -109,9 +115,9 @@ function toPatch( form: SettingsFormState ): Partial< SettingsPayload > {
 }
 
 /**
- * One whole translated sentence per license state, never a concatenation of fragments (AGENTS.md
- * section 7, i18n) - and deliberately five sentences rather than one "unlicensed" and a boolean,
- * because the FIX is different in every case (`Licensing\LicenseState`'s own docblock): `invalid`
+ * One whole translated sentence per license state, never a concatenation of fragments - and
+ * deliberately five sentences rather than one "unlicensed" and a boolean, because the FIX
+ * is different in every case (`Licensing\LicenseState`'s own docblock): `invalid`
  * means get a good key, `domain_mismatch` means activate on THIS site, `inactive` means enter one,
  * and `grace` means nothing at all needs doing yet.
  *
@@ -162,7 +168,7 @@ function stateLabel( state: LicenseState ): string {
  *
  * This is the exact list `AdminGuard::configureSite()` gates and nothing else: every public and
  * guest route, every read, and the WHOLE admin booking lifecycle stay open on an unlicensed site,
- * on purpose (AGENTS.md section 5) - `awaiting_approval` bookings sit on a TTL, so a frozen
+ * on purpose - `awaiting_approval` bookings sit on a TTL, so a frozen
  * approval queue would quietly turn away paying customers over an unpaid invoice. Overstating the
  * freeze here would be a lie that costs the owner a panic; understating it would leave them
  * wondering why Save does nothing.
@@ -217,12 +223,12 @@ function LicenseFacts( { license, timezone }: { license: LicenseStatus; timezone
 		return sprintf(
 			/* translators: %s: a date and time, already converted to the site's own timezone. */
 			__( '%s (site time)', 'reservant' ),
-			utcToSite( utc, timezone ).toLocaleString()
+			formatWhen( utc, timezone )
 		);
 	}
 
 	return (
-		<dl className="reservant-license__facts">
+		<dl className="rv-facts">
 			<dt>{ __( 'Status', 'reservant' ) }</dt>
 			<dd>{ stateLabel( license.state ) }</dd>
 			{ '' !== license.masked_key && (
@@ -257,7 +263,7 @@ function LicenseFacts( { license, timezone }: { license: LicenseStatus; timezone
 }
 
 /**
- * The license section of the Settings screen (AGENTS.md section 5, "License enforcement").
+ * The license section of the Settings screen.
  *
  * **It renders from the bootstrap, not from a fetch.** `window.reservantAdmin.license`
  * (`Admin\AdminPage::license()`) already carries the status in the same shape `GET /admin/license`
@@ -335,57 +341,60 @@ function LicenseSection() {
 	}
 
 	return (
-		<section className="reservant-license">
-			<h2>{ __( 'License', 'reservant' ) }</h2>
-
-			{ licenseQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ errorMessage( licenseQuery.error ) }
-				</Notice>
-			) }
-			{ null === license && licenseQuery.isLoading && <Spinner /> }
-
-			{ null !== license && (
-				<>
-					<Notice status={ 'active' === license.state ? 'success' : 'warning' } isDismissible={ false }>
-						{ stateMessage( license.state ) }
+		<section className="rv-panel">
+			<div className="rv-panel__head">
+				<h2 className="rv-panel__title">{ __( 'License', 'reservant' ) }</h2>
+			</div>
+			<div className="rv-panel__body rv-stack rv-stack--tight">
+				{ licenseQuery.isError && (
+					<Notice status="error" isDismissible={ false }>
+						{ errorMessage( licenseQuery.error ) }
 					</Notice>
-					{ ! license.active && <p className="reservant-license__frozen">{ FROZEN_HELP }</p> }
+				) }
+				{ null === license && licenseQuery.isLoading && <Spinner /> }
 
-					<LicenseFacts license={ license } timezone={ timezone } />
+				{ null !== license && (
+					<>
+						<Notice status={ 'active' === license.state ? 'success' : 'warning' } isDismissible={ false }>
+							{ stateMessage( license.state ) }
+						</Notice>
+						{ ! license.active && <p className="rv-notice rv-notice--warning">{ FROZEN_HELP }</p> }
 
-					{ /* `autoComplete`/`spellCheck` off because this is a credential, not prose: an opaque
-					     vendor key is neither a word to check nor a login for a browser to remember. */ }
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						autoComplete="off"
-						spellCheck={ false }
-						label={ __( 'License key', 'reservant' ) }
-						help={ KEY_HELP }
-						value={ key }
-						onChange={ ( value ) => setKey( value ) }
-					/>
-					<Button
-						variant="primary"
-						disabled={ ! canActivate }
-						isBusy={ activateLicense.isPending }
-						onClick={ handleActivate }
-					>
-						{ __( 'Activate license', 'reservant' ) }
-					</Button>
-					{ '' !== license.masked_key && (
+						<LicenseFacts license={ license } timezone={ timezone } />
+
+						{ /* `autoComplete`/`spellCheck` off because this is a credential, not prose: an opaque
+						     vendor key is neither a word to check nor a login for a browser to remember. */ }
+						<TextControl
+							__next40pxDefaultSize
+							__nextHasNoMarginBottom
+							autoComplete="off"
+							spellCheck={ false }
+							label={ __( 'License key', 'reservant' ) }
+							help={ KEY_HELP }
+							value={ key }
+							onChange={ ( value ) => setKey( value ) }
+						/>
 						<Button
-							variant="secondary"
-							isDestructive
-							isBusy={ deactivateLicense.isPending }
-							onClick={ () => setConfirmDeactivateOpen( true ) }
+							variant="primary"
+							disabled={ ! canActivate }
+							isBusy={ activateLicense.isPending }
+							onClick={ handleActivate }
 						>
-							{ __( 'Deactivate license', 'reservant' ) }
+							{ __( 'Activate license', 'reservant' ) }
 						</Button>
-					) }
-				</>
-			) }
+						{ '' !== license.masked_key && (
+							<Button
+								variant="secondary"
+								isDestructive
+								isBusy={ deactivateLicense.isPending }
+								onClick={ () => setConfirmDeactivateOpen( true ) }
+							>
+								{ __( 'Deactivate license', 'reservant' ) }
+							</Button>
+						) }
+					</>
+				) }
+			</div>
 
 			{ confirmDeactivateOpen && (
 				<Modal title={ __( 'Deactivate this license?', 'reservant' ) } onRequestClose={ () => setConfirmDeactivateOpen( false ) }>
@@ -403,16 +412,22 @@ function LicenseSection() {
 }
 
 /**
- * The business settings screen (Task 16 brief): currency (a 3-letter uppercase input), the three
- * TTL fields, the reminder lead time, one checkbox per message the plugin can send, the
- * uninstall-purge checkbox, and a save that reports through the shared toast queue rather than an
- * inline banner.
+ * The business settings screen, sectioned the way ticket 15 ruled: General (currency), Booking
+ * rules (the three TTLs and the reminder lead), Opening hours (only while `appointments` is
+ * entitled and `staff` is not - see `OpeningHoursSection`), Emails, License, and a Danger zone
+ * for the uninstall purge. Sections rather than tabs, because tabs would hide short content
+ * behind a click and give the screen a second navigation model the admin uses nowhere else.
  *
- * `LicenseSection` sits ABOVE all of it and outside the settings query entirely, on purpose: it is
- * what an owner comes to this screen for when their configuration is frozen, it renders from the
- * bootstrap with no round trip, and it has to be reachable even on the load where
- * `GET /admin/settings` itself failed. Gating it behind the settings form would put the way back
- * behind the thing that may be broken.
+ * Every field on it is floor by rule, not by coincidence: Settings holds nothing a `Feature`
+ * owns, and a proposed field that WOULD be module-owned is describing that module's behaviour,
+ * which is the service record's job (ticket 15). So no packaging ever empties this screen. The
+ * one section that comes and goes, Opening hours, moves to the Staff screen rather than dying.
+ *
+ * `LicenseSection` renders outside the settings query entirely, on purpose: it is what an owner
+ * comes to this screen for when their configuration is frozen, it renders from the bootstrap with
+ * no round trip, and it has to be reachable even on the load where `GET /admin/settings` itself
+ * failed. Gating it behind the settings form would put the way back behind the thing that may be
+ * broken.
  */
 export function SettingsScreen() {
 	const { emailChoices } = bootConfig();
@@ -455,10 +470,12 @@ export function SettingsScreen() {
 	const reminderValid = null !== form && isNonNegativeIntString( form.reminderLeadHours );
 	const canSave = currencyValid && checkoutValid && approvalValid && paymentValid && reminderValid;
 
+	// The settings-form sections come and go together with `form`, and Opening hours and License
+	// sit between them at their ticket-15 places - each rendering off its own source (the
+	// opening-hours route, the bootstrap), so a failed `GET /admin/settings` costs exactly the
+	// form sections and nothing else.
 	return (
-		<div className="reservant-settings-screen">
-			<LicenseSection />
-
+		<div className="rv-stack rv-form">
 			{ settingsQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load settings.', 'reservant' ) }
@@ -468,58 +485,83 @@ export function SettingsScreen() {
 
 			{ null !== form && (
 				<>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						label={ __( 'Currency', 'reservant' ) }
-						help={ __( 'Three-letter ISO code, e.g. EUR.', 'reservant' ) }
-						maxLength={ 3 }
-						value={ form.currency }
-						onChange={ ( value ) => patchForm( { currency: value.toUpperCase() } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="number"
-						min={ 1 }
-						label={ __( 'Checkout hold (minutes)', 'reservant' ) }
-						help={ checkoutValid ? undefined : TTL_ERROR }
-						value={ form.checkoutTtlMin }
-						onChange={ ( value ) => patchForm( { checkoutTtlMin: value } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="number"
-						min={ 1 }
-						label={ __( 'Approval hold (hours)', 'reservant' ) }
-						help={ approvalValid ? APPROVAL_TTL_HELP : TTL_ERROR }
-						value={ form.approvalTtlHours }
-						onChange={ ( value ) => patchForm( { approvalTtlHours: value } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="number"
-						min={ 1 }
-						label={ __( 'Payment hold (hours)', 'reservant' ) }
-						help={ paymentValid ? PAYMENT_TTL_HELP : TTL_ERROR }
-						value={ form.paymentTtlHours }
-						onChange={ ( value ) => patchForm( { paymentTtlHours: value } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="number"
-						min={ 0 }
-						label={ __( 'Reminder lead time (hours)', 'reservant' ) }
-						help={ reminderValid ? REMINDER_HELP : LEAD_ERROR }
-						value={ form.reminderLeadHours }
-						onChange={ ( value ) => patchForm( { reminderLeadHours: value } ) }
-					/>
+					<section className="rv-panel">
+						<div className="rv-panel__head">
+							<h2 className="rv-panel__title">{ __( 'General', 'reservant' ) }</h2>
+						</div>
+						<div className="rv-panel__body rv-stack rv-stack--tight">
+							<TextControl
+								__next40pxDefaultSize
+								__nextHasNoMarginBottom
+								label={ __( 'Currency', 'reservant' ) }
+								help={ __( 'Three-letter ISO code, e.g. EUR.', 'reservant' ) }
+								maxLength={ 3 }
+								value={ form.currency }
+								onChange={ ( value ) => patchForm( { currency: value.toUpperCase() } ) }
+							/>
+						</div>
+					</section>
 
-					<fieldset className="reservant-settings-emails">
-						<legend>{ __( 'Emails', 'reservant' ) }</legend>
+					<section className="rv-panel">
+						<div className="rv-panel__head">
+							<h2 className="rv-panel__title">{ __( 'Booking rules', 'reservant' ) }</h2>
+						</div>
+						{ /* Four short numbers, so they rank two abreast the way the prototype's form
+						     sections do - stacked singly each one stranded its half of the column. */ }
+						<div className="rv-panel__body rv-grid--pair">
+							<TextControl
+								__next40pxDefaultSize
+								__nextHasNoMarginBottom
+								type="number"
+								min={ 1 }
+								label={ __( 'Checkout hold (minutes)', 'reservant' ) }
+								help={ checkoutValid ? undefined : TTL_ERROR }
+								value={ form.checkoutTtlMin }
+								onChange={ ( value ) => patchForm( { checkoutTtlMin: value } ) }
+							/>
+							<TextControl
+								__next40pxDefaultSize
+								__nextHasNoMarginBottom
+								type="number"
+								min={ 1 }
+								label={ __( 'Approval hold (hours)', 'reservant' ) }
+								help={ approvalValid ? APPROVAL_TTL_HELP : TTL_ERROR }
+								value={ form.approvalTtlHours }
+								onChange={ ( value ) => patchForm( { approvalTtlHours: value } ) }
+							/>
+							<TextControl
+								__next40pxDefaultSize
+								__nextHasNoMarginBottom
+								type="number"
+								min={ 1 }
+								label={ __( 'Payment hold (hours)', 'reservant' ) }
+								help={ paymentValid ? PAYMENT_TTL_HELP : TTL_ERROR }
+								value={ form.paymentTtlHours }
+								onChange={ ( value ) => patchForm( { paymentTtlHours: value } ) }
+							/>
+							<TextControl
+								__next40pxDefaultSize
+								__nextHasNoMarginBottom
+								type="number"
+								min={ 0 }
+								label={ __( 'Reminder lead time (hours)', 'reservant' ) }
+								help={ reminderValid ? REMINDER_HELP : LEAD_ERROR }
+								value={ form.reminderLeadHours }
+								onChange={ ( value ) => patchForm( { reminderLeadHours: value } ) }
+							/>
+						</div>
+					</section>
+				</>
+			) }
+
+			{ entitled( 'appointments' ) && ! entitled( 'staff' ) && <OpeningHoursSection /> }
+
+			{ null !== form && (
+				<section className="rv-panel">
+					<div className="rv-panel__head">
+						<h2 className="rv-panel__title">{ __( 'Emails', 'reservant' ) }</h2>
+					</div>
+					<div className="rv-panel__body rv-stack rv-stack--tight">
 						<p>{ EMAILS_HELP }</p>
 						{ emailChoices.map( ( choice ) => (
 							<CheckboxControl
@@ -536,18 +578,35 @@ export function SettingsScreen() {
 								}
 							/>
 						) ) }
-					</fieldset>
+					</div>
+				</section>
+			) }
 
-					<CheckboxControl
-						__nextHasNoMarginBottom
-						label={ __( 'Purge all data on uninstall', 'reservant' ) }
-						checked={ form.purgeOnUninstall }
-						onChange={ ( value ) => patchForm( { purgeOnUninstall: value } ) }
-					/>
+			<LicenseSection />
 
-					<Button variant="primary" disabled={ ! canSave } isBusy={ saveSettings.isPending } onClick={ handleSave }>
-						{ __( 'Save settings', 'reservant' ) }
-					</Button>
+			{ null !== form && (
+				<>
+					<section className="rv-panel rv-panel--danger">
+						<div className="rv-panel__head">
+							<h2 className="rv-panel__title">{ __( 'Danger zone', 'reservant' ) }</h2>
+						</div>
+						<div className="rv-panel__body rv-stack rv-stack--tight">
+							<CheckboxControl
+								__nextHasNoMarginBottom
+								label={ __( 'Purge all data on uninstall', 'reservant' ) }
+								checked={ form.purgeOnUninstall }
+								onChange={ ( value ) => patchForm( { purgeOnUninstall: value } ) }
+							/>
+						</div>
+					</section>
+
+					{ /* Sticky, the appointment page's rule: six sections scroll and the primary
+					     action must not scroll away with them. */ }
+					<div className="rv-savebar">
+						<Button variant="primary" disabled={ ! canSave } isBusy={ saveSettings.isPending } onClick={ handleSave }>
+							{ __( 'Save settings', 'reservant' ) }
+						</Button>
+					</div>
 				</>
 			) }
 		</div>

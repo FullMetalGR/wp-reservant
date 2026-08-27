@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Task 16 -- "the tests AGENTS.md forbids skipping": parallel holds, opposing-order chains, and
-# contested seats, run against the live REST API on wp-env's tests site. Never marked skipped,
-# locally or in CI (AGENTS.md section 8).
+# Task 16 -- the concurrency proofs that must never be skipped: parallel holds, opposing-order
+# chains, and contested seats, run against the live REST API on wp-env's tests site. Never marked
+# skipped, locally or in CI.
 set -euo pipefail
 
 BASE="${BASE:-http://localhost:8889}"
@@ -42,22 +42,36 @@ echo "== Reservant concurrency proof ==" >&2
 npx wp-env run "$CLI" wp plugin is-active reservant >/dev/null 2>&1 \
 	|| npx wp-env run "$CLI" wp plugin activate reservant >&2
 
-# POST /holds is rate-limited to 10/min per IP (AGENTS.md section 5) -- a sane default for a real site,
+# POST /holds is rate-limited to 10/min per IP -- a sane default for a real site,
 # but this driver alone fires ~35 requests from one address across three scripts. Lift the cap for
 # the duration of this run via a throwaway mu-plugin (container-local; never touches the repo or
 # the plugin itself) rather than weakening the real limiter, and clear any counters already
 # ticking from a previous run. Removed on exit (trap below): left in place it only keeps working
 # against composer test:integration's own rate-limit assertions by filter-registration-order
 # coincidence, not by design.
-MU_PLUGIN_PATH=/var/www/html/wp-content/mu-plugins/reservant-test-ratelimit.php
+#
+# The same mu-plugin grants entitlements. The tests site carries no licence row (.wp-env.json's
+# afterStart licenses the DEV site only), so its entitlement set is empty and the public gate
+# refuses every hold with 404 not_found -- the packaging boundary doing to this driver exactly
+# what it is meant to do to a stranger with curl. This proof measures the lock protocol, not packaging, and
+# it needs all four units lit: appointments for the holds/chains/reschedule scripts, events and
+# seat maps for the occurrence and seats scripts. Of the two supported overrides
+# the reservant/entitlements filter fits here: it runs last and wins, rides this same throwaway
+# mu-plugin, and vanishes with it on exit -- where RESERVANT_ENTITLEMENTS would sit in
+# .wp-env.json and permanently re-shape the tests site the integration suite deliberately runs
+# unlicensed.
+MU_PLUGIN_PATH=/var/www/html/wp-content/mu-plugins/reservant-test-harness.php
 cleanup() {
-	npx wp-env run "$CLI" bash -c "rm -f '$MU_PLUGIN_PATH'" >/dev/null 2>&1 || true
+	# The glob also sweeps the file's pre-rename name, so a run killed before its trap on an old
+	# checkout cannot leave a second copy behind.
+	npx wp-env run "$CLI" bash -c "rm -f /var/www/html/wp-content/mu-plugins/reservant-test-*.php" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 printf '%s' '<?php
-/* Task 16 test harness only -- see bin/run-concurrency.sh. Not part of the plugin. */
+/* Concurrency harness only -- see bin/run-concurrency.sh. Not part of the plugin. */
 add_filter( "reservant/holds/rate_limit", static fn () => 100000 );
+add_filter( "reservant/entitlements", static fn () => \Reservant\Licensing\Entitlements::all() );
 ' | npx wp-env run "$CLI" bash -c "mkdir -p /var/www/html/wp-content/mu-plugins && cat > $MU_PLUGIN_PATH" >/dev/null 2>&1
 npx wp-env run "$CLI" wp transient delete --all >/dev/null 2>&1 || true
 

@@ -1,6 +1,6 @@
 import { Component } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Notice } from '@wordpress/components';
+import { Notice } from './ui';
 import type { ErrorInfo, ReactNode } from 'react';
 
 interface ScreenErrorBoundaryProps {

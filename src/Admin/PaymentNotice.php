@@ -10,7 +10,7 @@ use Reservant\Domain\Enum\PaymentMode;
  * Tells the owner, in wp-admin, that services they marked "pay online" are currently taking no
  * money.
  *
- * AGENTS.md section 6 makes the degrade itself silent by design - `online` behaves as `onsite` and
+ * The degrade itself is silent by design - `online` behaves as `onsite` and
  * the booking still completes - which is the right behaviour and the wrong user experience on its
  * own: from the outside, bookings simply keep arriving unpaid, and the owner has no reason to
  * connect that to a plugin they deactivated last week. `ConfirmBooking` carries the functional half
@@ -28,7 +28,7 @@ final class PaymentNotice {
 
 	public function render(): void {
 		// `reservant_manage_settings`, not `manage_options`: this plugin's own capability set is the
-		// authority on who administers it (AGENTS.md section 5), and the owner of a booking site is
+		// authority on who administers it, and the owner of a booking site is
 		// not necessarily a WordPress administrator.
 		if ( ! current_user_can( 'reservant_manage_settings' ) || Providers::get()->isAvailable() ) {
 			return;

@@ -33,7 +33,7 @@ namespace Reservant\Frontend;
  * block.json also turns OFF the className/customClassName supports: this render callback does
  * not merge `$attributes['className']` into the mount node (the mount markup is the parity
  * surface), and an editor field whose value silently never renders is worse than no field.
- * Theme-level styling belongs to the documented custom properties (Task 16).
+ * Theme-level styling belongs to the documented custom properties.
  */
 final class Block {
 
@@ -103,7 +103,7 @@ final class Block {
 	 *   its default, and an inline 6px would beat a theme override for a value nobody chose.
 	 * - `density` travels as a modifier CLASS (`reservant-widget--compact`), never a data-
 	 *   attribute or inline property: it is purely presentational, so the stylesheet owns what
-	 *   compact MEANS (a --reservant-space override in style.css; documented by Task 16), and
+	 *   compact MEANS (a --reservant-space override in style.css), and
 	 *   index.tsx deliberately reads no density. 'comfortable' adds nothing - that is what
 	 *   keeps the default block markup byte-identical to the shortcode's.
 	 * - `serviceId`/`resourceId` map to `data-service`/`data-staff`, the names index.tsx reads;

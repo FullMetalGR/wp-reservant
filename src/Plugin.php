@@ -32,6 +32,11 @@ final class Plugin {
 		if ( self::version() !== get_option( 'reservant_version' ) ) {
 			Infrastructure\Db\Migrations::run();
 			Admin\Capabilities::sync();
+			// A licence row written before packaging existed carries no unit list, which reads as
+			// "entitled to nothing" - correct for a tampered row, catastrophic applied to every
+			// existing customer at once. Guarded by its own marker inside, so it happens once in a
+			// site's lifetime rather than once per release.
+			Licensing\LicenseRecord::grandfatherExistingInstalls();
 			update_option( 'reservant_version', self::version() );
 		}
 		self::$instance ??= new self();
@@ -64,7 +69,7 @@ final class Plugin {
 	 * (The previous shape advanced its marker at plugins_loaded while core deferred the flush to
 	 * wp_loaded; one request dying in between - an init-time redirect + exit, a fatal - lost the
 	 * flush permanently.) On ordinary requests this is one autoloaded option read and an early
-	 * return - never the per-request flush the plan forbids.
+	 * return - never a per-request flush.
 	 */
 	public static function maybeFlushRewrites(): void {
 		if ( self::REWRITE_VERSION === get_option( 'reservant_rewrite_version' ) ) {
@@ -128,7 +133,7 @@ final class Plugin {
 		// The bridge's ear: WooCommerce order transitions turned back into booking transitions
 		// (paid confirms, cancelled/failed/refunded releases). Gated on the one WooCommerce check
 		// the codebase has - `Providers` owns `class_exists( 'WooCommerce' )`, and this asks it
-		// rather than growing a second copy (AGENTS.md section 6: no WC reference outside
+		// rather than growing a second copy (no WC reference outside
 		// `Integrations/WooCommerce/`, and the namespace only loads when WC is active). Outside the
 		// is_admin() split below on purpose: a gateway's webhook lands on the front end, an owner's
 		// refund lands in wp-admin, and both must reach the observer.
@@ -138,7 +143,7 @@ final class Plugin {
 			// booking into cart lines (and a removed line back into a released booking), and
 			// CheckoutGuard re-validates the hold under lock at every door into payment - the
 			// cart checkouts and the pay-for-order link - so a cart or link that outlived its
-			// hold is refused BEFORE money moves (AGENTS.md section 6: the TTL is the
+			// hold is refused BEFORE money moves (the TTL is the
 			// authority). Outside the is_admin() split for the observer's reason: the Store API
 			// doors and the pay page are front-end requests.
 			Integrations\WooCommerce\CartBridge::register();
@@ -158,7 +163,7 @@ final class Plugin {
 		// instance is dependency-injection hygiene, not a mechanism requirement: Assets keeps
 		// no instance state (force() records its decision in the hook table - see its
 		// docblock), so a fresh instance behaves identically, and ShortcodeTest proves it by
-		// constructing its own. Task 10's ManageRoute needs force() too (its route matches no
+		// constructing its own. ManageRoute needs force() too (its route matches no
 		// post at all); hand it this same renderer for the same hygiene.
 		$assets   = new Frontend\Assets();
 		$renderer = new Frontend\MountPoint( $assets );
@@ -209,7 +214,7 @@ final class Plugin {
 	 *
 	 * Note this is NOT gated on WP_DEBUG, despite `.wp-env.json` setting it: WP_DEBUG is false in
 	 * the `tests-cli` container, which is exactly the one `bin/run-concurrency.sh` drives, so a
-	 * WP_DEBUG gate would break the concurrency proof AGENTS.md section 2.2 requires in CI. Both
+	 * WP_DEBUG gate would break the concurrency proof CI runs. Both
 	 * wp-env containers report the environment type as 'local'.
 	 *
 	 * @param string    $environmentType The value of `wp_get_environment_type()`.

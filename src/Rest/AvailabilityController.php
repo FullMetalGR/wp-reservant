@@ -7,14 +7,17 @@ use Reservant\Application\AvailabilityQuery;
 use Reservant\Application\Dto\SegmentChoice;
 use Reservant\Application\SlotConflict;
 use Reservant\Domain\Enum\ServiceType;
+use Reservant\Domain\Seating\Zone;
 use Reservant\Infrastructure\Db\OccurrenceRepository;
 use Reservant\Infrastructure\Db\SeatMapRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
+use Reservant\Licensing\Feature;
+use Reservant\Licensing\SiteEntitlements;
 
 /**
  * The public read surface: the service catalogue, advisory availability, and the seat grid of an
  * occurrence. Nothing here is authoritative - a start it offers may be gone 200 ms later, and only
- * `POST /holds` decides (AGENTS.md section 2.4 step 5, section 5).
+ * `POST /holds` decides.
  */
 final class AvailabilityController {
 
@@ -22,7 +25,7 @@ final class AvailabilityController {
 	private const MAX_SEGMENTS        = 5;
 	/** A window wide enough for any calendar UI, narrow enough that one request cannot be a DoS. */
 	private const MAX_WINDOW_DAYS = 62;
-	/** Never on the wire: the WooCommerce mirror is an implementation detail of the bridge (section 6). */
+	/** Never on the wire: the WooCommerce mirror is an implementation detail of the bridge. */
 	private const INTERNAL_SERVICE_COLUMNS = array( 'wc_product_id' );
 
 	private ?\DateTimeImmutable $now = null;
@@ -33,6 +36,14 @@ final class AvailabilityController {
 	public function service( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$service = ( new ServiceRepository( $this->db ) )->find( (int) $request->get_param( 'id' ) );
 		if ( null === $service || 'active' !== $service['status'] ) {
+			return Errors::notFound();
+		}
+		// The second public door. `ServicesController::index()` is the gate the flow
+		// normally passes, but the widget's preselected-service path comes straight here, so a
+		// catalog that hid this row while this route still served it would be a slower way to find
+		// the same row rather than a boundary. Answered with the SAME `not_found` as a deleted
+		// service and never `feature_required`: out here the two are one fact.
+		if ( ! self::entitledTo( $service ) ) {
 			return Errors::notFound();
 		}
 		foreach ( self::INTERNAL_SERVICE_COLUMNS as $column ) {
@@ -113,7 +124,13 @@ final class AvailabilityController {
 		);
 	}
 
-	/** GET /occurrences/{id}/seats */
+	/**
+	 * GET /occurrences/{id}/seats - the one route both seat pickers draw from: the grid
+	 * dimensions, the zones with their prices RESOLVED against this occurrence's service (a
+	 * percent zone means nothing without a base), the seats in wire shape ({id, row, col, label,
+	 * zone_id}), and which seat ids currently block. `named` stays off this wire on purpose - it
+	 * is editor state, and only the admin seat-maps routes carry it.
+	 */
 	public function seats( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
 		$occurrences  = new OccurrenceRepository( $this->db );
 		$occurrenceId = (int) $request->get_param( 'id' );
@@ -125,7 +142,7 @@ final class AvailabilityController {
 		$service = ( new ServiceRepository( $this->db ) )->find( (int) $occurrence['service_id'] );
 		if ( null === $service || null === $service['seat_map_id'] ) {
 			// Capacity-only: there is no grid to draw, and saying so is more honest than an
-			// empty one (an event is a seat map or plain capacity, never both - section 10).
+			// empty one (an event is a seat map or plain capacity, never both).
 			return new \WP_Error(
 				'reservant_no_seat_map',
 				'no_seat_map',
@@ -136,18 +153,54 @@ final class AvailabilityController {
 			);
 		}
 
+		$mapId = (int) $service['seat_map_id'];
+		$base  = (int) $service['price_minor'];
+		$repo  = new SeatMapRepository( $this->db );
+		$map   = $repo->find( $mapId );
+		if ( null === $map ) {
+			return Errors::notFound(); // A service naming a vanished map is a data fault, not a grid.
+		}
+
 		return new \WP_REST_Response(
 			array(
 				'occurrence_id' => $occurrenceId,
-				'seat_map_id'   => (int) $service['seat_map_id'],
+				'seat_map_id'   => $mapId,
 				'capacity'      => (int) $occurrence['capacity'],
-				'seats'         => ( new SeatMapRepository( $this->db ) )->seatsForMap( (int) $service['seat_map_id'] ),
+				'grid'          => array(
+					'rows' => (int) $map['grid_rows'],
+					'cols' => (int) $map['grid_cols'],
+				),
+				'zones'         => array_map(
+					static function ( array $zone ) use ( $base ): array {
+						$surcharge = Zone::surcharge( (string) $zone['kind'], (int) $zone['amount'], $base );
+						return array(
+							'id'              => (int) $zone['id'],
+							'name'            => (string) $zone['name'],
+							'palette_slot'    => (int) $zone['palette_slot'],
+							'kind'            => (string) $zone['kind'],
+							'amount'          => (int) $zone['amount'],
+							'surcharge_minor' => $surcharge,
+							'price_minor'     => $base + $surcharge,
+						);
+					},
+					$repo->zonesForMap( $mapId )
+				),
+				'seats'         => array_map(
+					static fn ( array $seat ): array => array(
+						'id'      => (int) $seat['id'],
+						'row'     => (int) $seat['sort_row'],
+						'col'     => (int) $seat['sort_col'],
+						'label'   => (string) $seat['seat_label'],
+						'zone_id' => $seat['zone_id'],
+					),
+					$repo->seatsForMap( $mapId )
+				),
 				'claimed'       => $occurrences->claimedSeatIds( $occurrenceId ),
 			)
 		);
 	}
 
-	/** Occurrences with the places left on each, computed from the blocking predicate (section 2.1). */
+	/** Occurrences with the places left on each, computed from the blocking predicate. */
 	private function occurrences( int $serviceId, \DateTimeImmutable $from, \DateTimeImmutable $to ): \WP_REST_Response {
 		$repository = new OccurrenceRepository( $this->db );
 		$rows       = $repository->findForService( $serviceId, $from->format( 'Y-m-d H:i:s' ), $to->format( 'Y-m-d H:i:s' ) );
@@ -235,7 +288,24 @@ final class AvailabilityController {
 		return max( 1, (int) apply_filters( 'reservant/granularity_min', self::DEFAULT_GRANULARITY ) );
 	}
 
-	/** The request's single "now" (AGENTS.md section 7): materialized once, reused by every read. */
+	/**
+	 * Whether this site may sell the given service's booking type at all.
+	 *
+	 * A type this build does not recognise answers false, which drops the row exactly as an
+	 * unentitled one is dropped - the fall-closed rule a garbled entitlement list already gets.
+	 *
+	 * @param array<string, mixed> $service
+	 */
+	private static function entitledTo( array $service ): bool {
+		$type = ServiceType::tryFrom( (string) $service['type'] );
+		if ( null === $type ) {
+			return false;
+		}
+		return SiteEntitlements::current( new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) )
+			->allows( Feature::forType( $type ) );
+	}
+
+	/** The request's single "now": materialized once, reused by every read. */
 	private function now(): \DateTimeImmutable {
 		$this->now ??= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
 		return $this->now;

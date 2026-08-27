@@ -1,0 +1,21 @@
+// =============================================================================
+// The admin stylesheet. One entry, four parts, in dependency order.
+//
+//   settings  the design decisions, as Sass values. Emits nothing.
+//   tokens    those decisions as CSS custom properties, per theme.
+//   base      typefaces, the WordPress chrome we switch off, element defaults.
+//   patterns  the shared classes every screen and component is built from.
+//   calendar  the one set of overrides aimed at a third party's stylesheet.
+//
+// Screens and components are expected to add no CSS of their own. Where one
+// genuinely needs something new, it belongs in `_patterns.scss` under a name
+// that says what it does, so the next screen inherits it too.
+//
+// `_calendar.scss` is last because it is the only file here that has to win
+// against rules it did not write - see its own header.
+// =============================================================================
+
+@use 'tokens';
+@use 'base';
+@use 'patterns';
+@use 'calendar';

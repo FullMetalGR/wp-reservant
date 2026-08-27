@@ -8,8 +8,8 @@ use Reservant\Infrastructure\Db\Migrations;
 use Reservant\Settings;
 
 /**
- * `uninstall.php` (AGENTS.md section 3 and section 7: "keep data by default; purge only if the user
- * opted in").
+ * `uninstall.php` (keep data by default; purge only if the user
+ * opted in).
  *
  * What these tests prove: given the file WordPress includes on plugin deletion, the stored
  * `purge_on_uninstall` flag decides - `true` drops every Reservant table, deletes every Reservant
@@ -22,7 +22,7 @@ use Reservant\Settings;
  * define the constant once and `require` the file directly; `test_uninstall_php_is_where_wordpress_looks_for_it`
  * pins the one thing that indirection gives up - that the file sits at the plugin root under the
  * name core looks for. Multisite deletion (per-site loops) is out of scope, as it is for the plugin
- * as a whole (AGENTS.md section 10).
+ * as a whole.
  */
 final class UninstallTest extends ReservantTestCase {
 

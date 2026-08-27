@@ -75,6 +75,15 @@ export function ReviewStep( {
 								) }
 							</span>
 						) }
+						{ null != item.seat_label && '' !== item.seat_label && (
+							<span className="reservant-review__seats">
+								{ sprintf(
+									/* translators: %s: the seat's name, e.g. A5. */
+									__( 'Seat %s', 'reservant' ),
+									item.seat_label
+								) }
+							</span>
+						) }
 					</li>
 				) ) }
 			</ul>

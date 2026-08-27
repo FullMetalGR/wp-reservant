@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 use Reservant\Application\SignedAction;
 
 /**
- * Pure HMAC round-trip (AGENTS.md "Approval holds": one-click signed approve/reject links). No
+ * Pure HMAC round-trip (the one-click signed approve/reject links for approval holds). No
  * WordPress bootstrap involved - the secret is an argument, never `wp_salt()` itself.
  */
 final class SignedActionTest extends TestCase {

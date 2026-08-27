@@ -6,7 +6,7 @@ namespace Reservant\Application\Dto;
 /**
  * A booking container snapshot, as read back from `BookingRepository::findByUuid()` /
  * `findById()`. This is what every `reservant/booking/*` and `reservant/hold/expired` action
- * hands to listeners (AGENTS.md section 7: "Pass DTOs, not arrays.") - the row array itself
+ * hands to listeners - the row array itself
  * never leaves the Application layer.
  *
  * `$manageToken` is the one field that is not a column. It is the guest's plaintext credential

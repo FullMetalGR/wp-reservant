@@ -188,7 +188,7 @@ final class HoldBookingTest extends ReservantTestCase {
 	 *
 	 * `Settings::approvalTtlHours()` shipped with no caller at all: the settings screen offered the
 	 * field, the controller validated it, the option stored it, and `holdExpiresAt()` then used a
-	 * hardcoded 48 regardless. They are the same quantity (AGENTS.md section 2.3), so the setting is
+	 * hardcoded 48 regardless. They are the same quantity, so the setting is
 	 * now the fallback - and this is the test that says so. The value chosen here is 3, which is
 	 * neither the setting's default nor the schema column's, so nothing can pass by coincidence.
 	 *

@@ -15,6 +15,13 @@ export interface CalEvent {
 	end: Date;
 	resourceId: number | null;
 	status: string;
+	/**
+	 * `booked/capacity`, carried only by an `occurrence` event. Its own field rather than a
+	 * parenthesis inside `title` because the title ellipsises on a narrow block and the count is
+	 * the one figure an operator scans the grid for - the t08 prototype pins it to the block's
+	 * top right corner, clear of the truncation.
+	 */
+	count?: { booked: number; capacity: number };
 }
 
 function bookingEvent( parent: CalendarBooking, index: number, item: CalendarBookingItem, tz: string ): CalEvent {
@@ -31,7 +38,7 @@ function bookingEvent( parent: CalendarBooking, index: number, item: CalendarBoo
 }
 
 /**
- * The staff member is free during a processing gap (AGENTS.md section 2.2) - it blocks nothing and
+ * The staff member is free during a processing gap - it blocks nothing and
  * is not part of the booking's own occupied range, so it earns its own visually-distinct event
  * `[end_utc, processing_ends_utc]` rather than being folded into the booking block. `null` when
  * there is no gap to show.
@@ -65,11 +72,12 @@ function occurrenceEvent( occurrence: CalendarOccurrence, tz: string ): CalEvent
 	return {
 		id: `occurrence:${ occurrence.id }`,
 		kind: 'occurrence',
-		title: `${ name } (${ booked }/${ occurrence.capacity })`,
+		title: name,
 		start: utcToSite( occurrence.start_utc, tz ),
 		end: utcToSite( occurrence.end_utc, tz ),
 		resourceId: null,
 		status: occurrence.remaining <= 0 ? 'full' : 'open',
+		count: { booked, capacity: occurrence.capacity },
 	};
 }
 

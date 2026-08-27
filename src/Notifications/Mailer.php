@@ -4,11 +4,10 @@ declare( strict_types=1 );
 namespace Reservant\Notifications;
 
 /**
- * The single seam every plugin-sent email passes through (AGENTS.md "Notifications": "Email + .ics
- * + reminders via Action Scheduler").
+ * The single seam every plugin-sent email passes through.
  *
  * Every message is filterable per key before it reaches `wp_mail()`
- * (`reservant/email/{$key}/args`, AGENTS.md section 7), and a delivery failure - `wp_mail()` itself
+ * (`reservant/email/{$key}/args`), and a delivery failure - `wp_mail()` itself
  * returning false, or the filter/mailer throwing - is reported on `reservant/error` and swallowed.
  * A broken mail transport must never fail the booking action that triggered the notification: the
  * approval, rejection or hold already committed by the time a listener here runs.

@@ -12,13 +12,13 @@ use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
  * `POST /holds` and the `checkout_url` it hands a guest who cannot confirm until they have paid
- * (AGENTS.md section 6, non-approval flow).
+ * (the non-approval flow).
  *
  * THE PROPERTY UNDER TEST IS AN IDENTITY, not a feature: the link is emitted for exactly the holds
  * whose confirm would answer `402 online_payment_required`, so every case below asserts BOTH halves
  * - what the 201 carried, and what `POST /bookings/{uuid}/confirm` then does. Before this the two
  * disagreed in the worst possible direction: an `online` service that needs no approval refused the
- * confirm and named nowhere to go, so the flow section 6 documents was unreachable by any visitor.
+ * confirm and named nowhere to go, so the non-approval flow was unreachable by any visitor.
  *
  * The fast half of the two-layer strategy (`Payment\FakePaymentProvider`): everything here is a
  * claim about WHEN a link is offered, which is `HoldsController`'s and `ConfirmBooking`'s to decide
@@ -82,7 +82,7 @@ final class HoldCheckoutLinkTest extends ReservantTestCase {
 		self::assertSame( 402, $this->confirm( $held )->get_status(), 'the link exists because the confirm refuses' );
 
 		// The provider was handed THIS booking and the guest's RAW manage token - the plaintext
-		// credential that exists only inside this one response (AGENTS.md section 5). A link built
+		// credential that exists only inside this one response. A link built
 		// from anything else could not open the door it points at.
 		self::assertCount( 1, $provider->checkoutsAsked );
 		self::assertSame(

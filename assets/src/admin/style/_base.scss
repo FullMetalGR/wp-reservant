@@ -1,0 +1,195 @@
+// =============================================================================
+// Typefaces, the wp-admin chrome we switch off, and element defaults.
+//
+// Everything here is either a browser reset or a WordPress reset. No component
+// styling: that is `_patterns.scss`.
+// =============================================================================
+
+@use 'settings' as s;
+
+// -----------------------------------------------------------------------------
+// Typefaces
+//
+// Self-hosted, shipped inside the plugin. Nothing is fetched from a font CDN, so
+// an operator's admin session makes no third-party request and there is no
+// question to answer about where visitor data went.
+//
+// Both files are variable, which is why there is one request per family instead
+// of one per weight: 141KB buys every weight from 100 to 900.
+// -----------------------------------------------------------------------------
+@font-face {
+	font-family: 'Geist';
+	src: url('../../../fonts/Geist-Variable.woff2') format('woff2-variations');
+	font-weight: 100 900;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Geist Mono';
+	src: url('../../../fonts/GeistMono-Variable.woff2') format('woff2-variations');
+	font-weight: 100 900;
+	font-style: normal;
+	font-display: swap;
+}
+
+// -----------------------------------------------------------------------------
+// The WordPress chrome, switched off on Reservant screens only.
+//
+// `AdminPage` adds `reservant-app` to the admin body class on its own pages and
+// nowhere else, so nothing here can reach another plugin's screen.
+//
+// The admin BAR stays. Hiding it too would leave an operator with no way back to
+// the rest of their site, and trapping somebody inside a plugin is not a design
+// choice, it is a bug with a rationale attached.
+// -----------------------------------------------------------------------------
+body.reservant-app {
+	background: var(--rv-bg, #f4f7f7);
+
+	#adminmenumain,
+	#adminmenuback,
+	#adminmenuwrap {
+		display: none;
+	}
+
+	#wpcontent,
+	#wpbody-content {
+		margin-left: 0;
+		padding: 0;
+	}
+
+	#wpbody-content > .wrap,
+	#wpbody-content > h1 {
+		margin: 0;
+		padding: 0;
+	}
+
+	#wpfooter {
+		display: none;
+	}
+
+	// Third-party admin notices are hidden HERE and only here. They break the
+	// layout of a full-height application shell, and every one of them is still
+	// waiting on Dashboard, Plugins and every other screen in the site. Our own
+	// notices render inside the app, through the toast queue.
+	.notice,
+	.update-nag,
+	.updated,
+	.error {
+		display: none;
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Element defaults, scoped to our root so nothing leaks into wp-admin.
+// -----------------------------------------------------------------------------
+.reservant-admin {
+	box-sizing: border-box;
+	font-family: #{s.$font-sans};
+	font-size: s.text(base);
+	line-height: s.leading(base);
+	color: var(--rv-text);
+	background: var(--rv-bg);
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+
+	*,
+	*::before,
+	*::after {
+		box-sizing: inherit;
+	}
+
+	h1, h2, h3, h4, p, figure, ul, ol {
+		margin: 0;
+	}
+
+	// Headings are given a size, a weight and a COLOUR here rather than left to the browser.
+	// wp-admin styles bare heading elements, including their colour, and an inherited colour loses
+	// to any rule that names one - so without this a section heading keeps wp-admin's near-black and
+	// goes invisible the moment the dark theme is on. Sizes come from the same scale as everything
+	// else, so a heading cannot drift away from the text it introduces.
+	h2, h3, h4 {
+		color: var(--rv-text);
+		font-weight: s.weight(semi);
+		letter-spacing: -.01em;
+		line-height: s.leading(tight);
+	}
+
+	h2 {
+		font-size: s.text(lg);
+	}
+
+	h3, h4 {
+		font-size: s.text(md);
+	}
+
+	ul, ol {
+		padding: 0;
+		list-style: none;
+	}
+
+	// `:where()` so this contributes no specificity. A link that is also a pattern - a rail entry,
+	// a button styled as a link - then wins on nothing more than being defined later, instead of
+	// having to out-specify a blanket element rule.
+	:where(a) {
+		color: var(--rv-accent);
+		text-decoration: none;
+
+		&:hover {
+			text-decoration: underline;
+		}
+	}
+
+	// wp-admin puts a blue glow on every focused control, and it leaks in here because our own
+	// focus rules never set `box-shadow` to anything. Cleared at zero specificity so the patterns
+	// that DO want a glow, like `.rv-control:focus`, still get theirs.
+	:where(a, button, input, select, textarea):focus {
+		box-shadow: none;
+	}
+
+	// Keyboard focus is visible everywhere, once, from one rule.
+	:focus-visible {
+		outline: 2px solid var(--rv-accent);
+		outline-offset: 2px;
+		border-radius: s.radius(sm);
+	}
+
+	// A class that sets `display` otherwise beats the attribute's UA style, and
+	// the element stays on screen while the code believes it is gone.
+	[hidden] {
+		display: none !important;
+	}
+
+	table {
+		border-collapse: collapse;
+		border-spacing: 0;
+	}
+
+	input,
+	select,
+	textarea,
+	button {
+		font: inherit;
+		color: inherit;
+	}
+
+	// Figures line up in columns throughout this admin. Where they are set in
+	// the mono face this is redundant, and harmless.
+	.rv-num,
+	.rv-mono {
+		font-family: #{s.$font-mono};
+		font-variant-numeric: tabular-nums;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.reservant-admin {
+		*,
+		*::before,
+		*::after {
+			animation-duration: .001ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: .001ms !important;
+		}
+	}
+}

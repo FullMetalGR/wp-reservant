@@ -60,6 +60,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 4500,
 		currency: 'EUR',
 		requires_approval: false,
+		seat_mapped: false,
 		resources: [ { id: 7, name: 'Alex' } ],
 	},
 	{
@@ -71,6 +72,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 1500,
 		currency: 'EUR',
 		requires_approval: false,
+		seat_mapped: false,
 		resources: [ { id: 7, name: 'Alex' } ],
 	},
 	{
@@ -82,6 +84,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 5000,
 		currency: 'JPY',
 		requires_approval: true,
+		seat_mapped: false,
 		resources: [],
 	},
 ];

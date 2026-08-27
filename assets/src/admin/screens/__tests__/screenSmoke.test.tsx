@@ -7,9 +7,9 @@ import type { BookingSummary, Occurrence, Resource, Service } from '../../api/ty
 import { ToastProvider } from '../../components/Toasts';
 import { BookingsScreen } from '../BookingsScreen';
 import { CalendarScreen } from '../CalendarScreen';
-import { EventsScreen } from '../EventsScreen';
-import { ManualBookingDrawer } from '../ManualBookingDrawer';
+import { ManualBookingModal } from '../ManualBookingModal';
 import { MyCalendarScreen } from '../MyCalendarScreen';
+import { ServicesScreen } from '../ServicesScreen';
 
 jest.mock( '../../api/client', () => ( {
 	...jest.requireActual( '../../api/client' ),
@@ -28,6 +28,10 @@ function setTimezone( timezone: string ): void {
 		currency: 'EUR',
 		timezone,
 		granularityMin: 5,
+		// Explicit, not inherited: the calendar screens spend this on their fetch window and
+		// title, and a missing field would silently fall through to date-fns's Sunday default -
+		// the exact leak the option exists to close.
+		startOfWeek: 1,
 	};
 }
 
@@ -63,6 +67,7 @@ function serviceFixture( overrides: Partial< Service > = {} ): Service {
 		lead_time_min: 0,
 		horizon_days: 60,
 		wc_product_id: null,
+		has_active_bookings: false,
 		status: 'active',
 		created_at: '2026-01-01 00:00:00',
 		updated_at: '2026-01-01 00:00:00',
@@ -124,8 +129,9 @@ function occurrenceFixture( overrides: Partial< Occurrence > = {} ): Occurrence 
 	return {
 		id: 1,
 		service_id: 2,
-		start_utc: '2026-08-07 18:00:00',
-		end_utc: '2026-08-07 20:00:00',
+		// A FUTURE date: the detail page folds past dates away, and a smoke test should meet the row.
+		start_utc: '2030-08-07 18:00:00',
+		end_utc: '2030-08-07 20:00:00',
 		capacity: 40,
 		booked: 3,
 		status: 'active',
@@ -235,30 +241,34 @@ describe( 'screen smoke - every screen mounts against a well-formed payload', ()
 		expect( screen.queryByLabelText( 'Staff' ) ).not.toBeInTheDocument();
 	} );
 
-	it( 'EventsScreen renders its occurrence table once an event service is picked', async () => {
-		renderWithClient( <EventsScreen /> );
-
-		const eventSelect = await screen.findByLabelText( 'Event' );
-		await waitFor( () => expect( within( eventSelect ).getByText( 'Gala Night' ) ).toBeInTheDocument() );
-
-		fireEvent.change( eventSelect, { target: { value: '2' } } );
+	it( 'the event detail page renders its dates panel for a routed service id', async () => {
+		renderWithClient( <ServicesScreen id="2" /> );
 
 		expect( await screen.findByText( '3 / 40' ) ).toBeInTheDocument();
-		expect( screen.getByRole( 'button', { name: 'Add occurrence' } ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'Add dates' } ) ).toBeInTheDocument();
 	} );
 
-	it( 'ManualBookingDrawer renders its chain builder and customer fields', async () => {
-		renderWithClient( <ManualBookingDrawer onClose={ () => undefined } /> );
+	it( 'ManualBookingModal opens on the chain builder and walks to the when panel', async () => {
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } /> );
 
-		expect( await screen.findByLabelText( 'Customer name' ) ).toBeInTheDocument();
-		expect( screen.getByLabelText( 'Date' ) ).toBeInTheDocument();
-		expect( screen.getByRole( 'button', { name: 'Add segment' } ) ).toBeInTheDocument();
+		// Step 1 is the chain builder, under a strip that already names all three stations.
+		expect( await screen.findByRole( 'button', { name: 'Add segment' } ) ).toBeInTheDocument();
+		expect( screen.getByLabelText( 'Date & time' ) ).toBeInTheDocument();
+		expect( screen.getByLabelText( 'Customer' ) ).toBeInTheDocument();
+
+		// Step 2 puts the inline month grid - proven by its own nav, whose label this admin
+		// sets - beside the day's times, one Continue on, open once the default-service effect
+		// has completed the chain from the fetched catalog.
+		const forward = screen.getByRole( 'button', { name: 'Continue' } );
+		await waitFor( () => expect( forward ).not.toBeDisabled() );
+		fireEvent.click( forward );
+		expect( await screen.findByLabelText( 'Previous month' ) ).toBeInTheDocument();
 	} );
 } );
 
 /**
  * Final-review finding: the bookings table made a row click the only way to open a booking, so the
- * drawer was unreachable from the keyboard.
+ * dialog was unreachable from the keyboard.
  */
 describe( 'BookingsScreen - keyboard-operable row selection', () => {
 	beforeEach( () => {
@@ -281,7 +291,7 @@ describe( 'BookingsScreen - keyboard-operable row selection', () => {
 } );
 
 /**
- * Final-review finding: `ManualBookingDrawer` defaulted its date to `format( new Date(),
+ * Final-review finding: `ManualBookingModal` defaulted its date to `format( new Date(),
  * 'yyyy-MM-dd' )`, and `date-fns`'s `format()` reads a `Date` through the HOST machine's local
  * getters - the exact hazard `calendar/adapter.ts` documents and `siteNow()` exists to solve. An
  * owner on a US/Pacific laptop at 16:00 local (= 02:00 the NEXT day at a Europe/Athens business)
@@ -292,7 +302,7 @@ describe( 'BookingsScreen - keyboard-operable row selection', () => {
  * from the site's - so this can never quietly degrade into a tautology on some runner. Each asserts
  * that difference explicitly before asserting the default.
  */
-describe( 'ManualBookingDrawer - the default date is the SITE\'s today, not the host machine\'s', () => {
+describe( 'ManualBookingModal - the default date is the SITE\'s today, not the host machine\'s', () => {
 	/** `YYYY-MM-DD` for an instant in a named zone, derived independently of any app code. */
 	function dateIn( timeZone: string, instant: Date ): string {
 		return new Intl.DateTimeFormat( 'en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' } ).format( instant );
@@ -332,9 +342,11 @@ describe( 'ManualBookingDrawer - the default date is the SITE\'s today, not the 
 		const siteDate = dateIn( timeZone, instant );
 		const hostDate = hostLocalDate( instant );
 
-		renderWithClient( <ManualBookingDrawer onClose={ () => undefined } /> );
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } /> );
 
-		const dateInput = screen.getByLabelText( 'Date' );
+		// The strip's Date & time entry carries the machine date as its DOM value even before
+		// the step is reached - the one place the default is readable from the opening screen.
+		const dateInput = screen.getByLabelText( 'Date & time' );
 		expect( dateInput ).toHaveValue( siteDate );
 
 		// Only assert the two genuinely differ when they do on this runner - the pair of cases above
@@ -357,8 +369,8 @@ describe( 'ManualBookingDrawer - the default date is the SITE\'s today, not the 
 		jest.setSystemTime( new Date( '2026-08-07T12:00:00.000Z' ) );
 		setTimezone( 'Pacific/Kiritimati' );
 
-		renderWithClient( <ManualBookingDrawer onClose={ () => undefined } initialDate="2026-12-24" /> );
+		renderWithClient( <ManualBookingModal onClose={ () => undefined } initialDate="2026-12-24" /> );
 
-		expect( screen.getByLabelText( 'Date' ) ).toHaveValue( '2026-12-24' );
+		expect( screen.getByLabelText( 'Date & time' ) ).toHaveValue( '2026-12-24' );
 	} );
 } );

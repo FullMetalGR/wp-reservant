@@ -20,7 +20,7 @@ use Reservant\Domain\Availability\AvailabilityRule;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * Scheduler + Jobs (AGENTS.md "Approval holds"): holding an approval-gated service enqueues the
+ * Scheduler + Jobs for approval holds: holding an approval-gated service enqueues the
  * nag/timeout timers, and each job callback is idempotent against a booking that was already
  * decided by the time it fires.
  */
@@ -266,7 +266,7 @@ final class JobsTest extends ReservantTestCase {
 		global $wpdb;
 		$booking = $this->holdAwaitingApproval( $this->expireServiceId );
 		// `ExpireHolds` (which the expire-mode path reuses) checks the real DB clock, never a
-		// domain `$nowUtc` (AGENTS.md section 2.1) - so a synchronous test invocation, rather than
+		// domain `$nowUtc` - so a synchronous test invocation, rather than
 		// waiting for wall-clock time to actually reach the fixture's `hold_expires_at`, backdates
 		// it instead. In production Action Scheduler only fires at or after the scheduled instant,
 		// so this is never a real gap - see `testApproveExpiredWindowRefuses` for the same pattern.

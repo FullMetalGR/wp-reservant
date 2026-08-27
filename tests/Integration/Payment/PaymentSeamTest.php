@@ -22,7 +22,7 @@ use Reservant\Tests\Integration\ReservantTestCase;
  * resolved, and what `online` means when nothing can take the money.
  *
  * No WooCommerce here on purpose - see `FakePaymentProvider`'s docblock for why the two layers are
- * split. What IS asserted here is the rule with the sharpest failure mode: AGENTS.md section 6 says
+ * split. What IS asserted here is the rule with the sharpest failure mode:
  * `online` degrades to `onsite` when no provider is available, and getting that backwards means a
  * site without a payment plugin answers 402 to every guest forever while looking, from the owner's
  * side, like nobody wants to book.

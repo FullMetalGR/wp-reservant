@@ -49,8 +49,17 @@ export interface PublicService {
 	price_minor: number;
 	currency: string;
 	requires_approval: boolean;
+	/** True when this event sells against a seat grid - the flag that swaps the places count for the seat picker. */
+	seat_mapped: boolean;
 	resources: PublicResource[];
 }
+
+/**
+ * `GET /occurrences/{id}/seats` (`AvailabilityController::seats()`) - the picker's one read,
+ * shared with the admin wizard's picker, so its whole shape lives in `shared/seating.ts` beside
+ * the rules over it. An unzoned seat sells at the service's own `price_minor` off the catalog.
+ */
+export type { OccurrenceSeats } from '../../shared/seating';
 
 /**
  * One chain segment as the wire wants it - `GET /availability`'s `items` JSON and `POST /holds`'
@@ -148,6 +157,10 @@ type BookingStatus =
  * One booking item off `BookingRepository::findByUuid()` with `booking_id` stripped
  * (`PresentsBookings`). No `service_name`/`resource_name` here - unlike the admin's joined list
  * queries, the public read is a bare `SELECT *`, so names come from the `useServices()` catalog.
+ * The SEAT name is the exception: the server's one resolution (`Infrastructure\Db\SeatNames`,
+ * applied by `PresentsBookings`) resolves every claim at
+ * the wire's edge, so a picked seat says its name on the review step, the manage view and every
+ * mutation answer - present only where a claim exists.
  */
 interface BookingItem {
 	id: number;
@@ -162,6 +175,8 @@ interface BookingItem {
 	processing_ends_utc: string | null;
 	seats: number;
 	seat_claim: number | null;
+	seat_label?: string | null;
+	zone_name?: string | null;
 	price_minor: number;
 }
 

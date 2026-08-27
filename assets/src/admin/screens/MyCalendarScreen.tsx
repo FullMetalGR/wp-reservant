@@ -1,6 +1,6 @@
-import { useMemo, useState } from '@wordpress/element';
+import { useId, useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { Notice } from '@wordpress/components';
+import { Notice } from '../components/ui';
 import { addDays } from 'date-fns';
 import { bootConfig } from '../boot';
 import { useCalendar } from '../api/queries';
@@ -19,12 +19,13 @@ import { siteNow } from '../../shared';
  * that becomes a read-only detail view.
  */
 export function MyCalendarScreen() {
-	const { timezone } = bootConfig();
+	const { timezone, startOfWeek } = bootConfig();
 	const [ view, setView ] = useState< CalView >( 'week' );
 	const [ date, setDate ] = useState< Date >( () => siteNow( timezone ) );
 	const [ selected, setSelected ] = useState< CalEvent | null >( null );
+	const titleId = useId();
 
-	const range = useMemo( () => rangeFor( date, view ), [ date, view ] );
+	const range = useMemo( () => rangeFor( date, view, startOfWeek ), [ date, view, startOfWeek ] );
 	const calendarQuery = useCalendar( range );
 
 	const events = useMemo(
@@ -34,37 +35,45 @@ export function MyCalendarScreen() {
 
 	const step = 'day' === view ? 1 : 7;
 
+	// A labelled `<section>` for the same reason as `CalendarScreen`: the date title is the
+	// accessible name of the region, not decoration. The same card as that screen wraps the
+	// toolbar and grid, with no filter slot and no legend - every block here is the viewer's own,
+	// so there is no second staff colour for a legend to tell apart.
 	return (
-		<div className="reservant-calendar-screen">
-			<div className="reservant-calendar-toolbar">
-				<CalendarNav
-					view={ view }
-					onChangeView={ setView }
-					onNavigate={ ( direction ) => setDate( ( current ) => addDays( current, direction * step ) ) }
-					onToday={ () => setDate( siteNow( timezone ) ) }
-				/>
-			</div>
-
+		<section className="rv-calendar-screen" aria-labelledby={ titleId }>
 			{ calendarQuery.isError && (
 				<Notice status="error" isDismissible={ false }>
 					{ __( 'Could not load your calendar.', 'reservant' ) }
 				</Notice>
 			) }
 
-			<ReservantCalendar
-				events={ events }
-				view={ view }
-				date={ date }
-				staffFilter="all"
-				readOnly
-				onSelectEvent={ setSelected }
-			/>
+			<div className="rv-panel rv-calendar-card">
+				<div className="rv-calendar-toolbar">
+					<CalendarNav
+						view={ view }
+						date={ date }
+						titleId={ titleId }
+						onChangeView={ setView }
+						onNavigate={ ( direction ) => setDate( ( current ) => addDays( current, direction * step ) ) }
+						onToday={ () => setDate( siteNow( timezone ) ) }
+					/>
+				</div>
+
+				<ReservantCalendar
+					events={ events }
+					view={ view }
+					date={ date }
+					staffFilter="all"
+					readOnly
+					onSelectEvent={ setSelected }
+				/>
+			</div>
 
 			{ null !== selected && (
 				<Notice status="info" onRemove={ () => setSelected( null ) }>
 					{ `${ __( 'Selected', 'reservant' ) }: ${ selected.title }` }
 				</Notice>
 			) }
-		</div>
+		</section>
 	);
 }

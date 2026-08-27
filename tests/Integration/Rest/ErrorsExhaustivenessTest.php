@@ -61,7 +61,7 @@ final class ErrorsExhaustivenessTest extends ReservantTestCase {
 
 	public function test_every_known_reason_keeps_its_machine_name_as_the_message(): void {
 		// Clients switch on this, so a sentence must never take its place: `data.detail` is for
-		// people, `message` is for code (AGENTS.md section 5).
+		// people, `message` is for code.
 		foreach ( self::knownReasons() as $reason ) {
 			self::assertSame( $reason, Errors::failure( new \RuntimeException( $reason ) )->get_error_message() );
 		}

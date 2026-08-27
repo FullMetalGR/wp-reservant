@@ -11,7 +11,7 @@ use Reservant\Rest\Errors;
 use Reservant\Rest\Routes;
 
 /**
- * GET /admin/calendar (AGENTS.md Task 10): the owner's whole schedule, or - for a staff member who
+ * GET /admin/calendar: the owner's whole schedule, or - for a staff member who
  * only holds `reservant_view_own_calendar` - their own resource's rows only, with the customer's
  * email/phone stripped down to a bare name. Occurrences (events) name no staff member, so they are
  * never scoped: everyone who can reach this endpoint sees the same occurrence list.
@@ -76,8 +76,8 @@ final class CalendarAdminController {
 		foreach ( $rows as $row ) {
 			$uuid = (string) $row['uuid'];
 			if ( ! isset( $byUuid[ $uuid ] ) ) {
-				// A staff-only viewer sees a name only - never the customer's email or phone
-				// (AGENTS.md Task 10). Which columns count as contact details, and the capability
+				// A staff-only viewer sees a name only - never the customer's email or phone.
+				// Which columns count as contact details, and the capability
 				// that gates them, are `BookingPayload`'s to say; the event shape around them is
 				// this controller's, because a calendar entry is not a booking payload.
 				$byUuid[ $uuid ] = array(

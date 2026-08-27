@@ -10,7 +10,7 @@ use Reservant\Infrastructure\Db\LockKey;
 use Reservant\Infrastructure\Db\ServiceRepository;
 
 /**
- * Whole-booking cancellation (AGENTS.md section 1: items have no independent lifecycle). Releases the
+ * Whole-booking cancellation (items have no independent lifecycle). Releases the
  * slot under the same locks a hold takes; refunds are flagged for the owner, never automatic.
  *
  * The lock/re-read/transition/audit/hook sequence lives in `GuardedWrite`; what stays here is what is
@@ -98,14 +98,14 @@ final class CancelBooking {
 	/**
 	 * Leave the owner a note on the order this booking was paying for - POST-COMMIT, all of it.
 	 *
-	 * This is the promise in AGENTS.md section 1 ("refunds are flagged, never automatic") actually
+	 * This is the "refunds are flagged, never automatic" promise actually
 	 * being kept, and the note is deliberately the whole of it: taxes, invoicing and refunds are
-	 * WooCommerce's job (section 6), and the plugin never issues a refund by itself in v1. What the
+	 * WooCommerce's job, and the plugin never issues a refund by itself in v1. What the
 	 * owner gets is the fact and the reference; what the customer is owed is a human's call, which is
 	 * why `WooPaymentProvider::flagOrder()` writes a private note rather than a customer-facing one.
 	 *
 	 * The failure rule is `ApproveBooking::issuePaymentLink()`'s, because this runs in the same
-	 * position for the same reason (section 2.2: hooks fire after commit and no listener may throw).
+	 * position for the same reason (hooks fire after commit and no listener may throw).
 	 * The cancellation has committed - the audit row is written, the seat is back on sale, the hook
 	 * has already told the customer - so an order write that fails is reported on `reservant/error`
 	 * with the uuid as context and swallowed. A WooCommerce fault must never turn a cancellation that

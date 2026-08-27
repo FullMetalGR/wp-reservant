@@ -21,13 +21,13 @@ use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
  * The RESERVANT half of the checkout guard: which bookings may pay, decided by
- * `CheckoutGuard::refusal()` under the section-2.2 locks, with no WooCommerce door in the loop -
+ * `CheckoutGuard::refusal()` under the slot mutexes, with no WooCommerce door in the loop -
  * the fast/slow split of `Payment/OrderObserverTest` vs the real-WC suite, for the same reason.
  * Whether WooCommerce actually asks this question at every door into payment is the other half's
  * claim (`Integrations/WooCommerce/CheckoutGuardTest`, gateway probe and all).
  *
  * The payable set is deliberately NOT `heldStatuses()`: `awaiting_approval` is held and blocking
- * but may not pay - no money moves before a human says yes (AGENTS.md section 1) - while
+ * but may not pay - no money moves before a human says yes - while
  * `confirmed` is not held at all and may: the slot is already the guest's, and a site running
  * `reservant/allow_direct_confirm` collects after confirmation. Both directions are pinned here.
  */

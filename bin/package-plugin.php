@@ -10,8 +10,8 @@ declare( strict_types=1 );
  * Four things make this more than `zip -r reservant.zip .`:
  *
  * 1. THE DEVELOPER'S `vendor/` IS NOT THE SHIPPED ONE, AND MUST SURVIVE. This repository's
- *    `vendor/` holds phpunit, phpstan, phpcs, wpcs and the polyfills, and four of the CI gates in
- *    AGENTS.md section 8 (`composer lint`, `composer stan`, `composer test:unit`,
+ *    `vendor/` holds phpunit, phpstan, phpcs, wpcs and the polyfills, and four of the CI gates
+ *    (`composer lint`, `composer stan`, `composer test:unit`,
  *    `composer test:integration`) run straight out of it. A `composer install --no-dev` in this
  *    directory would delete every one of them and break the repository for whoever pulls next -
  *    the packaging step is the last place that should cost somebody an afternoon. So the
@@ -56,12 +56,12 @@ declare( strict_types=1 );
 /**
  * The plugin's shipped top level, exactly. This is a MANIFEST, not a filter: the staging copy
  * takes these entries and nothing else, which is why no exclusion list of tracked-but-unshipped
- * paths (AGENTS.md, tests/, assets/, bin/, docs/, the dotfiles, the tool configs) has
+ * paths (tests/, assets/, bin/, docs/, the dotfiles, the tool configs) has
  * to be maintained anywhere - a file ships because it is named here or because Composer put it in
  * `vendor/`, and there is no third way in.
  *
  * `build/` and `vendor/` are produced first and copied last; the rest are tracked files.
- * `templates/` and `languages/` from the AGENTS.md section 3 layout do not exist yet - when the
+ * `templates/` and `languages/` from the planned plugin layout do not exist yet - when the
  * first one does, it ships by being added here, and the root check below is what will notice.
  *
  * `readme.txt` and `CHANGELOG.md` are the customer's documentation and they are on this list for
@@ -93,8 +93,8 @@ const SHIPPED = array(
  * - the two `require` targets in `reservant.php` (lines 28 and 35). The autoloader is unguarded,
  *   so a zip without it is a white screen the moment WordPress activates the plugin; Action
  *   Scheduler is behind a `file_exists()` guard, so its absence is silent instead - and every
- *   reminder, hold-expiry sweep and approval nag simply never fires (AGENTS.md section 7:
- *   scheduling is Action Scheduler only, never bare wp_cron).
+ *   reminder, hold-expiry sweep and approval nag simply never fires (scheduling is Action
+ *   Scheduler only, never bare wp_cron).
  * - every asset the three enqueuers name: `Admin\AdminPage` (admin.*), `Frontend\Assets`
  *   (widget.*, style-widget.css) and `Frontend\Block` (editor.*). The RTL twins are in the list
  *   because both stylesheets are registered with `wp_style_add_data( ..., 'rtl', 'replace' )`,
@@ -131,6 +131,7 @@ const MUST_CARRY_BYTES = array(
 	'build/style-widget-rtl.css',
 	'build/editor.js',
 	'build/editor.asset.php',
+	'build/fonts/LICENSE.txt',
 );
 
 /**
@@ -200,6 +201,16 @@ foreach ( SHIPPED as $entry ) {
 	copy_into_tree( $source, $tree . '/' . $entry );
 }
 
+// The typeface licence, carried into the tree beside the fonts it covers.
+//
+// webpack emits the two `.woff2` files into `build/fonts/` under content-hashed names and rewrites
+// the `@font-face` urls to match, so the fonts themselves ship as part of `build/`. The licence is
+// not referenced by any stylesheet, so nothing emits it, and SIL OFL 1.1 section 2 requires it to
+// travel with every copy of the fonts - a zip carrying Geist without it is a licence breach, not a
+// tidiness problem. It goes in `build/fonts/` rather than the plugin root so that the licence and
+// the files it governs cannot be separated by anybody reading the tree.
+copy_fonts_licence( $root, $tree );
+
 // `--optimize-autoloader` builds a classmap over the whole PSR-4 root, so `src/` has to be in
 // place before this runs (it is - the loop above just put it there). `--no-dev` is the entire
 // reason for the staging copy: run here, it installs the shipped tree; run in $root, it would
@@ -267,8 +278,8 @@ function fail( string $message ): never {
  * The version, read from `reservant.php` and required to agree with itself.
  *
  * It lives in two places - the `Version:` plugin header WordPress reads, and the
- * `RESERVANT_VERSION` constant the migration runner compares against on every load (AGENTS.md
- * section 4) - and the two drifting apart is a real bug with real consequences: WordPress would
+ * `RESERVANT_VERSION` constant the migration runner compares against on every load - and the
+ * two drifting apart is a real bug with real consequences: WordPress would
  * show one number while the schema upgrade fired on the other. Packaging is the last moment
  * anybody looks, so it is the right moment to refuse. Reading rather than taking an argument for
  * the same reason: a zip whose name disagrees with the plugin inside it is a support ticket.
@@ -334,6 +345,32 @@ function remove_tree( string $path ): void {
 }
 
 /** Copies one manifest entry - a file or a whole directory - into the staged tree. */
+/**
+ * Copies the bundled typefaces' licence into the staged `build/fonts/`.
+ *
+ * Fails loudly on a missing source or a missing destination directory rather than skipping: the
+ * first means somebody removed the licence from the repository while the fonts stayed, and the
+ * second means the build stopped emitting the fonts. Both are worth a stopped release, and neither
+ * is visible in an archive listing afterwards.
+ */
+function copy_fonts_licence( string $root, string $tree ): void {
+	$source = $root . '/assets/fonts/LICENSE.txt';
+
+	if ( ! is_file( $source ) ) {
+		fail( 'assets/fonts/LICENSE.txt is missing - the bundled typefaces may not ship without it.' );
+	}
+
+	$destination = $tree . '/build/fonts';
+
+	if ( ! is_dir( $destination ) ) {
+		fail( 'build/fonts/ is not in the staged tree - the asset build stopped emitting the bundled typefaces.' );
+	}
+
+	if ( ! copy( $source, $destination . '/LICENSE.txt' ) ) {
+		fail( 'cannot copy the typeface licence into the staged tree.' );
+	}
+}
+
 function copy_into_tree( string $source, string $destination ): void {
 	if ( is_file( $source ) ) {
 		if ( ! copy( $source, $destination ) ) {

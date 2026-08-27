@@ -4,8 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Rest;
 
 /**
- * Strict coercion at the REST boundary (AGENTS.md section 5: sanitize in, domain objects never see raw
- * input).
+ * Strict coercion at the REST boundary: sanitize in, domain objects never see raw input.
  *
  * PHP's own casts are too forgiving to be a boundary. `(int) array( 'a' => 1 )` is `1`, so
  * `{"service_id": {"a": 1}}` would silently book service 1; `(string) array()` is the literal

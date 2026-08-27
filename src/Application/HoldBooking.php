@@ -12,6 +12,8 @@ use Reservant\Domain\Enum\BookingStatus;
 use Reservant\Domain\Enum\HoldClass;
 use Reservant\Domain\Enum\PaymentMode;
 use Reservant\Domain\Enum\ServiceType;
+use Reservant\Domain\Seating\SeatAssignment;
+use Reservant\Domain\Seating\Zone;
 use Reservant\Infrastructure\Db\AuditLog;
 use Reservant\Infrastructure\Db\AvailabilityRepository;
 use Reservant\Infrastructure\Db\BookingRepository;
@@ -27,7 +29,7 @@ use Reservant\Infrastructure\Scheduler\Scheduler;
 use Reservant\Settings;
 
 /**
- * The locked write protocol of AGENTS.md section 2.2 - the only authority on capacity.
+ * The locked write protocol - the only authority on capacity.
  *
  * Whatever the client believed about availability is discarded: times are recomputed from the
  * service rows, every contended key is locked in deterministic global order, expired holds are
@@ -36,9 +38,9 @@ use Reservant\Settings;
  * "Re-validated" means the full booking policy, not just capacity - a request that never consulted
  * the advisory availability endpoint must be refused just the same. Off-grid starts, spans outside
  * the chosen resource's working hours, inactive services or staff, starts inside the lead window or
- * beyond the horizon, and seat ids that name aisles or foreign maps all land as `SlotConflict`.
+ * beyond the horizon, and seat ids that name foreign maps or vanished seats all land as `SlotConflict`.
  *
- * `HoldRequest::$admin` (AGENTS.md Task 6) is the owner booking a slot by hand: it skips the
+ * `HoldRequest::$admin` is the owner booking a slot by hand: it skips the
  * lead-time and horizon refusals only and lands the container straight on `confirmed` with no
  * hold at all. Every other refusal above, and the entire locking/reap/re-validate/insert/bumpRev
  * sequence, is unchanged - the flag decides what is checked and what status is written, never how
@@ -83,7 +85,7 @@ final class HoldBooking {
 	/**
 	 * @param \DateTimeImmutable $nowUtc Domain clock. It does NOT govern `hold_expires_at`: the
 	 *                                   TTL is anchored to `max($nowUtc, wall-clock UTC)` because
-	 *                                   the blocking predicate (section 2.1) compares the stored expiry
+	 *                                   the blocking predicate compares the stored expiry
 	 *                                   against the database's `UTC_TIMESTAMP()`. A `$nowUtc`
 	 *                                   behind the DB clock would otherwise mint a hold that is
 	 *                                   already expired and holds nothing. In production the two
@@ -111,7 +113,7 @@ final class HoldBooking {
 		$planKeys = $plan['keys'];
 		$keys     = LockKey::sorted( $planKeys );
 
-		// Admin-mode manual booking (AGENTS.md Task 6): the owner is the approval, so the container
+		// Admin-mode manual booking: the owner is the approval, so the container
 		// lands straight on `confirmed` with no hold at all, whatever the service would otherwise
 		// have demanded. Every other refusal below (overlap, capacity, seats, opening hours) is
 		// still enforced unchanged - only the window check above and this status/hold selection
@@ -138,7 +140,7 @@ final class HoldBooking {
 		);
 
 		// Mutex rows must exist before the transaction opens - SELECT ... FOR UPDATE cannot
-		// lock a row that is not there (AGENTS.md section 2.2).
+		// lock a row that is not there.
 		$this->resourceDays->ensure( $keys );
 
 		/** @var array{booking: array<string, mixed>, reaped: list<array<string, mixed>>} $result */
@@ -148,7 +150,11 @@ final class HoldBooking {
 				$reaped = $this->reap( $keys );
 
 				if ( null === $request->appointment ) {
-					$this->validateEvent( $request->event, $nowUtc, $request->admin );
+					// Re-validates AND, on a grid service where the caller named no seats, hands
+					// back the items with house-assigned seat claims - the event mirror of the
+					// `assignResources()` reassignment one branch down, under the same lock and for
+					// the same reason: what is free is shared state. See `assignSeats()`.
+					$items = $this->validateEvent( $request->event, $nowUtc, $request->admin, $items );
 				} else {
 					$items = $this->assignResources(
 						$items,
@@ -157,6 +163,13 @@ final class HoldBooking {
 						self::openIntervals( $this->availability, $items, $candidates )
 					);
 				}
+
+				// The total is the sum of the items at the moment the items are FINAL. For a
+				// zoned grid the per-seat prices only resolve under this lock (`priceSeats()`),
+				// and the plan-time total would sell a VIP seat at base price; for every other
+				// shape the sum simply restates what the plan already said, so one unconditional
+				// line covers all of them.
+				$booking['total_minor'] = (int) array_sum( array_column( $items, 'price_minor' ) );
 
 				try {
 					$bookingId = $this->bookings->insertWithItems( $booking, $items );
@@ -208,8 +221,8 @@ final class HoldBooking {
 	}
 
 	/**
-	 * Owner nags at 25/50/75% of the approval window, plus the timeout itself at expiry
-	 * (AGENTS.md "Approval holds"). The window runs from the booking's creation to its
+	 * Owner nags at 25/50/75% of the approval window, plus the timeout itself at expiry.
+	 * The window runs from the booking's creation to its
 	 * `hold_expires_at` - the only two instants `HoldBooking` itself is authoritative about; the
 	 * jobs re-derive everything else (service policy, current status) when they actually fire.
 	 *
@@ -257,11 +270,11 @@ final class HoldBooking {
 	}
 
 	/**
-	 * Concrete staff, chosen under the lock (AGENTS.md section 2.4 step 5).
+	 * Concrete staff, chosen under the lock.
 	 *
 	 * With `sameStaff` the choice is per-chain, not per-segment: every resource eligible for
 	 * ALL segments is tried in ascending order and the first that is free throughout wins -
-	 * the "union outside the intersection" form of section 2.4, and exactly what AvailabilityQuery
+	 * the "union outside the intersection" form, and exactly what AvailabilityQuery
 	 * offered the customer. Picking greedily per segment would reject chains that availability
 	 * legitimately advertised (segment 0 grabs A, then A is busy later, while B was free for
 	 * the whole chain).
@@ -540,13 +553,22 @@ final class HoldBooking {
 	 * is also what stops a seminar that has already started from being bookable - for an ordinary
 	 * customer request.
 	 *
-	 * `$admin` (AGENTS.md Task 6) skips that window check entirely, on purpose: the owner may
+	 * `$admin` skips that window check entirely, on purpose: the owner may
 	 * register a booking against a seminar that has already started (or already finished) to log a
 	 * walk-in or a phone booking taken after the fact, backdating included. Capacity and seat
 	 * re-validation below still run unconditionally, exactly as for a customer request - only the
 	 * "is this too soon or too late to register" guard is gone.
+	 *
+	 * Takes and returns `$items` because re-validation is not the whole job on a grid service where
+	 * the caller named no seats: the house assigns them (`assignSeats()`), and that assignment must
+	 * happen HERE, under the occurrence lock, on the seat map the freshly re-read service row names
+	 * - never on what `planEvent()` believed before the lock. Every other path hands the items back
+	 * untouched.
+	 *
+	 * @param list<array<string, mixed>> $items
+	 * @return list<array<string, mixed>>
 	 */
-	private function validateEvent( EventRequest $event, \DateTimeImmutable $nowUtc, bool $admin ): void {
+	private function validateEvent( EventRequest $event, \DateTimeImmutable $nowUtc, bool $admin, array $items ): array {
 		$occurrence = $this->occurrences->find( $event->occurrenceId );
 		if ( null === $occurrence || 'active' !== $occurrence['status'] ) {
 			throw new SlotConflict( 'not_found' );
@@ -562,7 +584,7 @@ final class HoldBooking {
 			(int) $service['horizon_days'],
 			$admin
 		);
-		$this->validateSeatSelection( $event, $service );
+		$seatMapId = $this->validateSeatSelection( $event, $service );
 
 		if ( $this->occurrences->blockingSeatSum( $event->occurrenceId ) + $event->seats > (int) $occurrence['capacity'] ) {
 			throw new SlotConflict( 'capacity' );
@@ -573,26 +595,72 @@ final class HoldBooking {
 				throw new SlotConflict( 'seat_taken' );
 			}
 		}
+		if ( null !== $seatMapId && array() === $event->seatIds ) {
+			$items = $this->assignSeats( $seatMapId, (int) $service['price_minor'], $event, $items );
+		}
+		if ( null !== $seatMapId ) {
+			$items = $this->priceSeats( $seatMapId, (int) $service['price_minor'], $items );
+		}
+		return $items;
 	}
 
 	/**
-	 * A service is either a grid or capacity-only and never both (AGENTS.md section 10): seat ids on a
-	 * capacity-only service are as wrong as an unnamed seat on a grid one, and a named seat must be
-	 * a real seat - of this map, and not an aisle or a blocked cell.
+	 * Per-seat prices, resolved HERE, under the occurrence lock, against the freshly re-read
+	 * service row and the seat rows as they stand at claim time - never at plan time, when an
+	 * unclaimed map could still be repainted mid-request. Runs for named and house-assigned
+	 * claims alike: item price = base + the claimed seat's zone surcharge
+	 * (`Zone::surcharge()`, integer half-up maths), and the caller then re-sums the booking
+	 * total off the items.
+	 *
+	 * @param list<array<string, mixed>> $items every one carrying a resolved `seat_claim`
+	 * @return list<array<string, mixed>>
+	 * @throws SlotConflict `bad_seat` when a claim names a seat the map no longer holds - the
+	 *                      same concurrent-repaint refusal `assignSeats()` gives a count
+	 *                      mismatch, and equally defensive: `validateSeatSelection()` has
+	 *                      already re-validated the ids under this lock.
+	 */
+	private function priceSeats( int $seatMapId, int $baseMinor, array $items ): array {
+		$surcharges = array();
+		foreach ( $this->occurrences->claimableSeats( $seatMapId ) as $seat ) {
+			$surcharges[ $seat['id'] ] = null === $seat['zone_kind']
+				? 0
+				: Zone::surcharge( $seat['zone_kind'], (int) $seat['zone_amount'], $baseMinor );
+		}
+		foreach ( $items as &$item ) {
+			if ( ! isset( $surcharges[ (int) $item['seat_claim'] ] ) ) {
+				throw new SlotConflict( 'bad_seat' );
+			}
+			$item['price_minor'] = $baseMinor + $surcharges[ (int) $item['seat_claim'] ];
+		}
+		return $items;
+	}
+
+	/**
+	 * A service is either a grid or capacity-only and never both: seat ids on a
+	 * capacity-only service are refused, and a named seat must be a real seat of this map.
+	 *
+	 * A grid request naming NO seats is not refused: the house assigns the names under the lock
+	 * instead (`assignSeats()`). Both UIs carry a seat picker now, but a bare REST caller may
+	 * still name none, and the invariant is about the DATA - every place claimed on a grid
+	 * occurrence is claimed by name - so the house's names satisfy it exactly as a picker's
+	 * would. A caller that DOES name seats is still held to the full count: naming three seats
+	 * of a party of four is a malformed pick, not a request for one house seat.
 	 *
 	 * @param array<string, mixed> $service
+	 * @return int|null The service's seat map id; null for a capacity-only service.
 	 */
-	private function validateSeatSelection( EventRequest $event, array $service ): void {
+	private function validateSeatSelection( EventRequest $event, array $service ): ?int {
 		$seatMapId = null === $service['seat_map_id'] ? null : (int) $service['seat_map_id'];
 
 		if ( null === $seatMapId ) {
 			if ( array() !== $event->seatIds ) {
 				throw new SlotConflict( 'bad_seat' );
 			}
-			return;
+			return null;
 		}
-		// Every seat on a grid service is claimed by name: booking one "anonymously" would consume
-		// capacity the seat map also counts, which is the both-modes-at-once section 10 forbids.
+		if ( array() === $event->seatIds ) {
+			return $seatMapId; // The house assigns; see assignSeats().
+		}
 		if ( count( $event->seatIds ) !== $event->seats ) {
 			throw new SlotConflict( 'bad_seat' );
 		}
@@ -603,12 +671,68 @@ final class HoldBooking {
 				throw new SlotConflict( 'bad_seat' );
 			}
 		}
+		return $seatMapId;
+	}
+
+	/**
+	 * The house names the seats a grid request did not - a bare REST caller, since both UIs
+	 * gained their pickers. Every claimed place still ends up claimed BY NAME - what changes is
+	 * who supplies the names, never whether they exist. The choice itself is
+	 * `SeatAssignment::choose()`: cheapest tier first, adjacency within the tier, so the house
+	 * never charges a surcharge a cheaper free seat would have avoided; `priceSeats()` then
+	 * prices whatever was chosen.
+	 *
+	 * Runs under the occurrence lock, deliberately: the free-seat list is shared state, and two
+	 * concurrent house assignments reading it unlocked would name the same seat. The unique
+	 * `(occurrence_id, seat_claim)` index stays the backstop (`insertWithItems()` maps its
+	 * violation to `seat_taken`), but the lock is what makes that backstop unreachable in practice.
+	 *
+	 * @param list<array<string, mixed>> $items `planEvent()`'s placeholder items - one per seat,
+	 *                                          `seat_claim` null, named positionally here.
+	 * @return list<array<string, mixed>> The same items with every `seat_claim` filled in.
+	 * @throws SlotConflict `capacity` when fewer seats are free than the party needs - the honest
+	 *                      refusal, not `bad_seat`: nothing about the request is malformed, the
+	 *                      room is full. Defensive in practice: a grid occurrence's capacity
+	 *                      normally equals its seat count, so the `blockingSeatSum()` arm in
+	 *                      `validateEvent()` has already refused such a request - this arm catches
+	 *                      an occurrence whose capacity was set above what the map physically holds.
+	 */
+	private function assignSeats( int $seatMapId, int $baseMinor, EventRequest $event, array $items ): array {
+		if ( count( $items ) !== $event->seats ) {
+			// The service grew its seat map between planEvent()'s read and this locked re-read -
+			// a concurrent catalog edit mid-request. The items were shaped against the old row,
+			// so refuse rather than guess, exactly as the named-seat mismatches above do.
+			throw new SlotConflict( 'bad_seat' );
+		}
+		$claimed = $this->occurrences->claimedSeatIds( $event->occurrenceId );
+		$free    = array();
+		foreach ( $this->occurrences->claimableSeats( $seatMapId ) as $seat ) {
+			if ( in_array( $seat['id'], $claimed, true ) ) {
+				continue;
+			}
+			// The surcharge resolves against the base HERE so `SeatAssignment` can order tiers
+			// by what a seat actually costs - a percent zone's rank depends on this service's
+			// price, not on the raw zone row.
+			$free[] = array(
+				'id'        => $seat['id'],
+				'sort_row'  => $seat['sort_row'],
+				'sort_col'  => $seat['sort_col'],
+				'surcharge' => null === $seat['zone_kind'] ? 0 : Zone::surcharge( $seat['zone_kind'], (int) $seat['zone_amount'], $baseMinor ),
+			);
+		}
+		if ( count( $free ) < $event->seats ) {
+			throw new SlotConflict( 'capacity' );
+		}
+		foreach ( SeatAssignment::choose( $free, $event->seats ) as $index => $seatId ) {
+			$items[ $index ]['seat_claim'] = $seatId;
+		}
+		return $items;
 	}
 
 	/**
 	 * Grid, lead time and horizon - the checks that need no state at all.
 	 *
-	 * `$admin` (AGENTS.md Task 6) skips the lead-time/horizon arm only; an off-grid start is still
+	 * `$admin` skips the lead-time/horizon arm only; an off-grid start is still
 	 * `bad_time` for an admin-mode request exactly as for a customer one.
 	 *
 	 * @param array<string, mixed> $plan
@@ -620,7 +744,7 @@ final class HoldBooking {
 	/**
 	 * The booking window: late enough to respect the notice period, near enough to be on sale.
 	 *
-	 * @param bool $admin Admin-mode manual booking (AGENTS.md Task 6): the owner is the approval,
+	 * @param bool $admin Admin-mode manual booking: the owner is the approval,
 	 *                    so this whole check is skipped - deliberately including the guard against
 	 *                    a `$start` already before `$anchor`. This DOES allow backdating: the owner
 	 *                    may record a walk-in or a phone booking against a start time already in
@@ -655,7 +779,7 @@ final class HoldBooking {
 	}
 
 	/**
-	 * Server-computed chain geometry (AGENTS.md section 2.2): the staff member is occupied for
+	 * Server-computed chain geometry: the staff member is occupied for
 	 * `duration` only - the processing gap that follows blocks nothing - and buffers widen the
 	 * block range without moving the customer-facing times.
 	 *
@@ -764,15 +888,7 @@ final class HoldBooking {
 			'seat_claim'          => null,
 		);
 
-		if ( array() === $event->seatIds ) {
-			// Capacity-only: one item carrying every seat.
-			$items = array(
-				$base + array(
-					'seats'       => $event->seats,
-					'price_minor' => $price * $event->seats,
-				),
-			);
-		} else {
+		if ( array() !== $event->seatIds ) {
 			// Assigned grid: one item per seat so the unique index can backstop each claim.
 			$items = array();
 			foreach ( $event->seatIds as $seatId ) {
@@ -782,6 +898,29 @@ final class HoldBooking {
 					'seat_claim'  => $seatId,
 				) + $base;
 			}
+		} elseif ( null !== $service['seat_map_id'] ) {
+			// Grid with no seats named: the house will assign (see `assignSeats()`). The same
+			// per-seat shape as above, travelling with `seat_claim` null until the occurrence lock
+			// is held - the exact way appointment items travel with `resource_id` null until
+			// `assignResources()` fills them in. N items at the BASE price each, never one at
+			// N * base: for either grid arm these plan-time prices are a preview, re-resolved
+			// per claimed seat under the lock (`priceSeats()`) where zone surcharges land.
+			$items = array_fill(
+				0,
+				$event->seats,
+				$base + array(
+					'seats'       => 1,
+					'price_minor' => $price,
+				)
+			);
+		} else {
+			// Capacity-only: one item carrying every seat.
+			$items = array(
+				$base + array(
+					'seats'       => $event->seats,
+					'price_minor' => $price * $event->seats,
+				),
+			);
 		}
 
 		return array(
@@ -805,8 +944,8 @@ final class HoldBooking {
 		$anchor = self::anchor( $nowUtc );
 		if ( BookingStatus::AwaitingApproval === $status ) {
 			// The per-service `approval_hold_hours` column wins; behind it sits the site-wide
-			// `approval_ttl_hours` setting, not a hardcoded 48. They are the same quantity - AGENTS.md
-			// section 2.3's "`awaiting_approval` = owner decision (default 48 h)" - and `Settings`
+			// `approval_ttl_hours` setting, not a hardcoded 48. They are the same quantity -
+			// `awaiting_approval` is the owner-decision window, default 48 h - and `Settings`
 			// already defaults it to 48, so the shipped behaviour is unchanged while the settings
 			// screen's own field now actually governs a service that stores no window of its own.
 			$hours = $approvalHoldHours > 0 ? $approvalHoldHours : Settings::make()->approvalTtlHours();

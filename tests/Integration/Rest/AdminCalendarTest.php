@@ -16,7 +16,7 @@ use Reservant\Infrastructure\Db\ResourceRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
-/** `GET reservant/v1/admin/calendar` (AGENTS.md Task 10): permission gate, scoping, and status inclusion. */
+/** `GET reservant/v1/admin/calendar`: permission gate, scoping, and status inclusion. */
 final class AdminCalendarTest extends ReservantTestCase {
 
 	private int $cutId;

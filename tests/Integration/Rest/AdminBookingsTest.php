@@ -10,13 +10,14 @@ use Reservant\Application\Dto\HoldRequest;
 use Reservant\Application\Dto\SegmentChoice;
 use Reservant\Application\HoldBooking;
 use Reservant\Infrastructure\Db\AvailabilityRepository;
+use Reservant\Infrastructure\Db\OccurrenceRepository;
 use Reservant\Infrastructure\Db\ResourceRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Domain\Availability\AvailabilityRule;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `reservant/v1/admin/bookings` and `admin/availability` (AGENTS.md Task 10): permission matrix,
+ * `reservant/v1/admin/bookings` and `admin/availability`: permission matrix,
  * search, the manual booking drawer, the approve/reject/cancel/outcome transitions, and the
  * differential property between `GET /admin/availability` and an admin hold.
  */
@@ -276,6 +277,45 @@ final class AdminBookingsTest extends ReservantTestCase {
 		self::assertSame( 400, $response->get_status() );
 	}
 
+	public function test_manual_booking_books_a_grid_event_without_seat_ids(): void {
+		global $wpdb;
+		// A two-seat grid. A body naming no seats is still served: the house assigns them
+		// (`HoldBooking::assignSeats()`) - the wizard has a picker now, but the API contract
+		// for a nameless grid body is load-bearing for bare REST callers.
+		$wpdb->insert( $wpdb->prefix . 'reservant_seat_maps', array( 'name' => 'Hall', 'grid_rows' => 1, 'grid_cols' => 2 ) );
+		$mapId = (int) $wpdb->insert_id;
+		foreach ( array( array( 'A1', 0 ), array( 'A2', 1 ) ) as $cell ) {
+			$wpdb->insert(
+				$wpdb->prefix . 'reservant_seats',
+				array( 'seat_map_id' => $mapId, 'seat_label' => $cell[0], 'named' => 0, 'sort_row' => 0, 'sort_col' => $cell[1], 'zone_id' => null )
+			);
+		}
+		$gridId = ( new ServiceRepository( $wpdb ) )->insert(
+			array( 'name' => 'GridShow', 'type' => 'event', 'price_minor' => 1500, 'payment_mode' => 'onsite', 'seat_map_id' => $mapId, 'capacity' => 2 )
+		);
+		$occId  = ( new OccurrenceRepository( $wpdb ) )->insert(
+			array( 'service_id' => $gridId, 'start_utc' => $this->sql( 3, '18:00' ), 'end_utc' => $this->sql( 3, '20:00' ), 'capacity' => 2 )
+		);
+
+		$this->asAdmin();
+		$response = $this->jsonRequest(
+			'POST',
+			'/reservant/v1/admin/bookings',
+			array(
+				'customer' => array( 'name' => 'Walk-in', 'email' => 'walkin@example.com' ),
+				'event'    => array( 'occurrence_id' => $occId, 'seats' => 2 ),
+			)
+		);
+		self::assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$created = $response->get_data();
+		self::assertSame( 'confirmed', $created['status'] );
+		self::assertSame( 3000, $created['total_minor'] );
+		self::assertCount( 2, $created['items'] );
+		$claims = array_column( $created['items'], 'seat_claim' );
+		self::assertCount( 2, array_unique( array_map( 'intval', $claims ) ) );
+		self::assertNotContains( null, $claims, 'Every place on a grid event is claimed by name, house-assigned included.' );
+	}
+
 	// ---------------------------------------------------------------- approve / reject scoping
 
 	public function test_staff_can_approve_only_a_booking_on_their_own_resource(): void {
@@ -359,8 +399,8 @@ final class AdminBookingsTest extends ReservantTestCase {
 	// ---------------------------------------------------------------- differential property test
 
 	/**
-	 * Fixture: a booking held then left to lapse without the sweeper running (AGENTS.md section 2.1:
-	 * correctness never depends on the reaper). Not blocking either endpoint's view of the slot.
+	 * Fixture: a booking held then left to lapse without the sweeper running (correctness never
+	 * depends on the reaper). Not blocking either endpoint's view of the slot.
 	 */
 	public function test_differential_expired_hold_is_offered_and_holdable(): void {
 		global $wpdb;
@@ -462,7 +502,7 @@ final class AdminBookingsTest extends ReservantTestCase {
 	}
 
 	/**
-	 * Fixture: a start inside an ordinary customer's lead-time window (AGENTS.md Task 10: this is
+	 * Fixture: a start inside an ordinary customer's lead-time window (this is
 	 * the divergence `AvailabilityQuery::$ignoreWindow` exists to close). The admin endpoint must
 	 * offer it - and an admin hold must accept it - exactly where the public endpoint refuses.
 	 *

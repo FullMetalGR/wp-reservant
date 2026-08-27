@@ -43,7 +43,7 @@ jobs:
       - run: npm run test:js
       # Not a bare `npx fallow --ci`: it emits SARIF and exits 0 even on level:"error" findings, so
       # by itself it can never fail the job. `npm run fallow` runs the same analysis and then gates
-      # on the report (bin/fallow-gate.mjs), which is what AGENTS.md section 7 claims of it.
+      # on the report (bin/fallow-gate.mjs), so a finding actually fails the job.
       - run: npm run fallow
 
   integration-and-concurrency:
@@ -81,7 +81,7 @@ jobs:
       - run: command -v jq >/dev/null || sudo apt-get install -y jq
         timeout-minutes: 5
       - run: chmod +x bin/run-concurrency.sh && ./bin/run-concurrency.sh
-      # Admin smoke e2e (AGENTS.md P4, final task): installs the one browser the spec uses, then
+      # Admin smoke e2e: installs the one browser the spec uses, then
       # drives the running wp-env site through Playwright. The bundle `Admin\AdminPage` enqueues is
       # already built above (nothing has changed a source file since), so it is not rebuilt here.
       # `.wp-env.json`'s own `lifecycleScripts.afterStart` already switched the site to pretty

@@ -1,0 +1,292 @@
+// =============================================================================
+// The admin's global settings. Every design decision lives here.
+//
+// Nothing else in the plugin invents a colour, a size, a weight or a spacing
+// step - every other file reads these maps. Changing the admin's look means
+// editing this file and nothing else; that is the whole point of it.
+//
+// `_tokens.scss` turns these into CSS custom properties. `_patterns.scss`
+// spends them. Screens and components consume the patterns and are expected to
+// add no CSS of their own.
+// =============================================================================
+
+@use 'sass:map';
+
+// -----------------------------------------------------------------------------
+// Colour
+//
+// The two themes carry IDENTICAL keys. `_tokens.scss` loops over them, so a key
+// present in one theme and missing from the other is a build error rather than a
+// screen that renders one theme's text on the other theme's background.
+//
+// The neutrals are biased a few degrees toward the accent instead of being pure
+// greys, so the whole surface reads as one deliberate family.
+// -----------------------------------------------------------------------------
+$themes: (
+	light: (
+		// Grounds
+		bg:             #f4f7f7,
+		surface:        #ffffff,
+		surface-sunk:   #edf1f1,
+		surface-raised: #ffffff,
+
+		// The navigation rail is a constant across both themes: it is the one
+		// element that says "you are in Reservant, not in WordPress".
+		rail:           #0b1e21,
+		rail-text:      #9fb6b8,
+		rail-text-on:   #ffffff,
+		rail-hover:     #122b2f,
+		rail-active:    #12333a,
+		rail-line:      #17353a,
+
+		// Ink
+		text:           #101619,
+		text-dim:       #5b6b70,
+		text-faint:     #8a9a9e,
+		text-on-accent: #ffffff,
+
+		// Rules. `line-half` draws the half-hour rule in the calendar and must
+		// stay lighter than `line`, which draws the hour.
+		line:           #dee5e5,
+		line-half:      #eff4f4,
+		line-strong:    #c4d0d0,
+
+		// The single interactive hue.
+		accent:         #0e5c63,
+		accent-hover:   #0a4a50,
+		accent-soft:    #e2efef,
+
+		// Reserved for one thing: work that is blocked on the operator.
+		attention:      #9a5a0b,
+		attention-soft: #faefdd,
+		attention-line: #d9a45a,
+
+		// Destructive and failed states.
+		danger:         #8e3440,
+		danger-hover:   #752a34,
+		danger-soft:    #f8e9ea,
+
+		// Confirmation. Deliberately close to the accent: a booking going
+		// through is the ordinary case and does not deserve a new hue.
+		success:        #14676b,
+		success-soft:   #e2efef,
+
+		// The zone palette: the eight colours a seat map's zones pick from, by
+		// palette_slot. Identity only - a zone's slot never carries meaning, so
+		// these need to be tellable apart, not semantic. Deep enough to tint a
+		// seat and edge it legibly on the light surface.
+		zone-0:         #2f6f8f,
+		zone-1:         #a66a1e,
+		zone-2:         #6d3f8e,
+		zone-3:         #3f7d4e,
+		zone-4:         #a3455e,
+		zone-5:         #4f5d9e,
+		zone-6:         #767d24,
+		zone-7:         #2a8577,
+
+		shadow:         "0 1px 2px rgba(11, 30, 33, .06), 0 4px 12px rgba(11, 30, 33, .05)",
+		shadow-pop:     "0 2px 6px rgba(11, 30, 33, .10), 0 12px 28px rgba(11, 30, 33, .12)",
+		overlay:        rgba(11, 30, 33, .38),
+	),
+	dark: (
+		bg:             #0c1113,
+		surface:        #141b1d,
+		surface-sunk:   #101618,
+		surface-raised: #1a2225,
+
+		rail:           #080f11,
+		rail-text:      #7e9598,
+		rail-text-on:   #ffffff,
+		rail-hover:     #101f22,
+		rail-active:    #12333a,
+		rail-line:      #16282b,
+
+		text:           #e6eded,
+		text-dim:       #93a5a8,
+		text-faint:     #6b7c7f,
+		text-on-accent: #06181a,
+
+		line:           #212b2e,
+		line-half:      #191f21,
+		line-strong:    #31403f,
+
+		accent:         #49aeb4,
+		accent-hover:   #5fc3c8,
+		accent-soft:    #10292b,
+
+		attention:      #dfa43c,
+		attention-soft: #241c10,
+		attention-line: #6b5124,
+
+		danger:         #d4757f,
+		danger-hover:   #e08d96,
+		danger-soft:    #251518,
+
+		success:        #4fb3b8,
+		success-soft:   #10292b,
+
+		// The same eight zone identities, lifted for the dark surface.
+		zone-0:         #5a9dc0,
+		zone-1:         #cf9250,
+		zone-2:         #a06fc4,
+		zone-3:         #6aad7c,
+		zone-4:         #cd7189,
+		zone-5:         #7d8bd0,
+		zone-6:         #a3ab55,
+		zone-7:         #55b3a3,
+
+		shadow:         "0 1px 2px rgba(0, 0, 0, .4), 0 4px 12px rgba(0, 0, 0, .3)",
+		shadow-pop:     "0 2px 6px rgba(0, 0, 0, .5), 0 12px 28px rgba(0, 0, 0, .45)",
+		overlay:        rgba(0, 0, 0, .55),
+	),
+);
+
+// -----------------------------------------------------------------------------
+// Type
+//
+// Two families, two jobs. The mono face is not decoration: every time, price,
+// duration and count in this product is set in it, so columns of figures line
+// up and a mistyped hour is visible as a ragged edge.
+// -----------------------------------------------------------------------------
+$font-sans: ('Geist', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+$font-mono: ('Geist Mono', ui-monospace, 'SF Mono', 'Menlo', monospace);
+
+// A dense tool, so the base is 13px rather than the 16px a reading page wants.
+$text: (
+	xs:   11px,   // uppercase labels, column heads
+	sm:   12px,   // secondary lines inside dense rows
+	base: 13px,   // everything by default
+	md:   14px,   // drawer and modal body
+	lg:   16px,   // section headings
+	xl:   20px,   // screen title
+	xxl:  26px,   // the one number a screen is about, where a screen has one
+);
+
+$weight: (
+	normal: 400,
+	medium: 500,
+	semi:   600,
+);
+
+$leading: (
+	tight: 1.25,
+	base:  1.45,
+	loose: 1.6,
+);
+
+// Applied to uppercase labels only. Uppercase without tracking reads as shouting.
+$tracking-caps: .09em;
+
+// -----------------------------------------------------------------------------
+// Space
+//
+// A 4px grid. Every margin, padding and gap in the admin is one of these.
+// -----------------------------------------------------------------------------
+$space: (
+	0:  0,
+	1:  2px,
+	2:  4px,
+	3:  6px,
+	4:  8px,
+	5:  12px,
+	6:  16px,
+	7:  20px,
+	8:  24px,
+	9:  32px,
+	10: 40px,
+	11: 56px,
+);
+
+// -----------------------------------------------------------------------------
+// Shape and structure
+// -----------------------------------------------------------------------------
+$radius: (
+	sm: 4px,
+	md: 6px,
+	lg: 10px,
+	pill: 999px,
+);
+
+$rail-width: 204px;
+$rail-width-collapsed: 56px;
+$gutter-width: 58px;         // the calendar's time column
+$hour-height: 64px;          // one hour of the day view; the half-hour rule sits at half
+$row-height: 36px;           // one row of any dense table
+$field-height: 32px;
+$control-height: 30px;
+$table-min-width: 640px;     // below this a dense table stops being readable and starts scrolling
+// The admin bar is the only WordPress chrome these pages keep, and everything that wants the full
+// viewport has to subtract it: the app shell, and every overlay that would otherwise open underneath
+// it. It grows below wp-admin's own 782px breakpoint.
+$admin-bar-height: 32px;
+$admin-bar-height-wide: 46px;
+$admin-bar-breakpoint: 782px;
+$modal-width: 560px;
+$modal-wide-width: 840px;    // a booking's item table, or the wizard's calendar beside its times
+
+// Where things stack. Named so nobody has to guess whether 100 beats 99.
+$z: (
+	grid-now:  4,
+	sticky:    5,
+	modal:     100,
+	// A popover (date/time picker, combobox list) opens INSIDE a modal, so it
+	// must clear it - and stay under the toasts, because a toast
+	// is how this admin reports a failed save, and the one message that matters
+	// must never hide behind an open picker.
+	popover:   115,
+	toast:     120,
+);
+
+$motion: 140ms cubic-bezier(.2, 0, .2, 1);
+
+// -----------------------------------------------------------------------------
+// Lookups. Fail loudly rather than emitting an empty value into the stylesheet.
+// -----------------------------------------------------------------------------
+@function space($step) {
+	@if not map.has-key($space, $step) {
+		@error 'Unknown spacing step `#{$step}`. Add it to $space in _settings.scss.';
+	}
+	@return map.get($space, $step);
+}
+
+@function text($size) {
+	@if not map.has-key($text, $size) {
+		@error 'Unknown text size `#{$size}`. Add it to $text in _settings.scss.';
+	}
+	@return map.get($text, $size);
+}
+
+@function weight($name) {
+	@if not map.has-key($weight, $name) {
+		@error 'Unknown weight `#{$name}`. Add it to $weight in _settings.scss.';
+	}
+	@return map.get($weight, $name);
+}
+
+@function radius($name) {
+	@if not map.has-key($radius, $name) {
+		@error 'Unknown radius `#{$name}`. Add it to $radius in _settings.scss.';
+	}
+	@return map.get($radius, $name);
+}
+
+@function leading($name) {
+	@if not map.has-key($leading, $name) {
+		@error 'Unknown leading `#{$name}`. Add it to $leading in _settings.scss.';
+	}
+	@return map.get($leading, $name);
+}
+
+@function z($name) {
+	@if not map.has-key($z, $name) {
+		@error 'Unknown layer `#{$name}`. Add it to $z in _settings.scss.';
+	}
+	@return map.get($z, $name);
+}
+
+// Colours are read at RUNTIME through custom properties, never baked in at build
+// time, so one stylesheet serves both themes. This is the only way any file
+// should name a colour.
+@function c($name) {
+	@return var(--rv-#{$name});
+}

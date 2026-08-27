@@ -105,8 +105,8 @@ final class BookingRepositoryTest extends ReservantTestCase {
 	 * ConfirmBooking holds no lock - it is a single guarded UPDATE - so it can commit between the
 	 * reaper's candidate SELECT and its UPDATE. With the write guarded only by `id IN (...)` the
 	 * confirmed booking would be flipped to `expired`, its seat claim NULLed and the seat resold,
-	 * with the customer holding a confirmation. `confirmed` blocks unconditionally (AGENTS.md
-	 * section 2.1); expiry is a property of HELD rows only, and `hold_expires_at` is simply stale here.
+	 * with the customer holding a confirmation. `confirmed` blocks
+	 * unconditionally; expiry is a property of HELD rows only, and `hold_expires_at` is simply stale here.
 	 */
 	public function test_reap_never_touches_a_booking_a_racing_confirm_already_won(): void {
 		global $wpdb;

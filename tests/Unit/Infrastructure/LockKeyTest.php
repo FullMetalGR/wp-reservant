@@ -9,8 +9,8 @@ use Reservant\Infrastructure\Db\LockKey;
 /**
  * Which mutexes a set of items needs, and in what order they are taken.
  *
- * AGENTS.md section 2.2 calls lock ordering "deadlock protection, not optional" and says to test it
- * with parallel chains - which `bin/run-concurrency.sh` does, against a live server, in about two
+ * Lock ordering is deadlock protection, not optional, and the way to prove it is with parallel
+ * chains - which `bin/run-concurrency.sh` does, against a live server, in about two
  * minutes. That proves the property end to end and is not going anywhere, but it is a poor place to
  * learn that a range ending at midnight claims a day it does not touch.
  *

@@ -11,18 +11,16 @@ use Reservant\Application\HoldBooking;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `reservant/v1/admin/occurrences` and `admin/seat-maps` (Task 12, AGENTS.md section 4): occurrence
+ * `reservant/v1/admin/occurrences` and `admin/seat-maps`: occurrence
  * CRUD with live booked counts, the `referenced`/`capacity` PUT/DELETE guard rails on occurrences, and
- * the seat map builder (`SeatMapSpec::parse`) with its own claim-based guard rail.
+ * the seat map grid editor's write path (`SeatMapLayout::fromPayload`) with its own claim-based guard rail.
  *
  * Occurrence "delete" is a soft cancel (`status = 'cancelled'`), never a physical row delete - a
  * cancelled occurrence still names a real row for any booking history that already points at it.
  * Seat map delete IS physical, cascading to its seats, because an unclaimed map has no history to
- * protect (AGENTS.md Task 12 brief).
+ * protect.
  */
 final class AdminEventsTest extends ReservantTestCase {
-
-	private const GRID_SPEC = 'rows A-B, 4 per row';
 
 	public function set_up(): void {
 		parent::set_up();
@@ -142,9 +140,34 @@ final class AdminEventsTest extends ReservantTestCase {
 		return $data;
 	}
 
+	/**
+	 * A rows x cols layout body - every tile active, no zones - ready to merge a name into.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function layoutBody( int $rows, int $cols ): array {
+		$seats = array();
+		for ( $row = 0; $row < $rows; $row++ ) {
+			for ( $col = 0; $col < $cols; $col++ ) {
+				$seats[] = array(
+					'row' => $row,
+					'col' => $col,
+				);
+			}
+		}
+		return array(
+			'grid'  => array(
+				'rows' => $rows,
+				'cols' => $cols,
+			),
+			'zones' => array(),
+			'seats' => $seats,
+		);
+	}
+
 	/** @return array<string, mixed> */
-	private function createSeatMap( string $spec = self::GRID_SPEC, string $name = 'Grid hall' ): array {
-		$response = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => $name, 'spec' => $spec ) );
+	private function createSeatMap( int $rows = 2, int $cols = 4, string $name = 'Grid hall' ): array {
+		$response = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => $name ) + self::layoutBody( $rows, $cols ) );
 		self::assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		/** @var array<string, mixed> $data */
 		$data = $response->get_data();
@@ -350,36 +373,275 @@ final class AdminEventsTest extends ReservantTestCase {
 
 	// ---------------------------------------------------------------- seat maps
 
-	public function test_seat_map_create_parses_spec_and_returns_seats(): void {
+	// ---------------------------------------------------------------- occurrence batches
+
+	/**
+	 * `POST /admin/occurrences/batch` - the run a repeat in the admin expands to. The route knows
+	 * nothing about recurrence: it is `create()` applied N times inside one transaction, so what
+	 * these pin is the two things that differ from doing it N times over HTTP - that it is all or
+	 * nothing, and that one capacity covers the run.
+	 *
+	 * @param list<array{start_utc: string, end_utc: string}> $entries
+	 * @param array<string, mixed>                            $extra
+	 */
+	private function batchRequest( int $serviceId, array $entries, array $extra = array() ): \WP_REST_Response {
+		return $this->jsonRequest(
+			'POST',
+			'/reservant/v1/admin/occurrences/batch',
+			array_merge( array( 'service_id' => $serviceId, 'occurrences' => $entries ), $extra )
+		);
+	}
+
+	/**
+	 * One 18:00-20:00 sitting on each of the next `$days` days, the shape a weekly or daily rule
+	 * hands over once the client has expanded it.
+	 *
+	 * @return list<array{start_utc: string, end_utc: string}>
+	 */
+	private function runOf( int $days ): array {
+		$entries = array();
+		for ( $day = 1; $day <= $days; $day++ ) {
+			$entries[] = array(
+				'start_utc' => $this->sql( $day, '18:00' ),
+				'end_utc'   => $this->sql( $day, '20:00' ),
+			);
+		}
+		return $entries;
+	}
+
+	public function test_batch_creates_every_date_of_a_run_in_one_request(): void {
 		$this->asAdmin();
-		$created = $this->createSeatMap( self::GRID_SPEC, 'Grid hall' );
+		$service = $this->createEventService( 'Seminar', 5 );
+
+		$response = $this->batchRequest( (int) $service['id'], $this->runOf( 3 ), array( 'capacity' => 12 ) );
+		self::assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+
+		$created = $response->get_data()['occurrences'];
+		self::assertCount( 3, $created );
+		foreach ( $created as $index => $row ) {
+			self::assertSame( (int) $service['id'], $row['service_id'] );
+			// One capacity across the run - the route takes no per-entry override.
+			self::assertSame( 12, $row['capacity'] );
+			self::assertSame( 0, $row['booked'] );
+			self::assertSame( 'active', $row['status'] );
+			self::assertSame( $this->sql( $index + 1, '18:00' ), $row['start_utc'] );
+		}
+
+		$list = $this->request( 'GET', '/reservant/v1/admin/occurrences', array( 'service_id' => $service['id'] ) );
+		self::assertCount( 3, $list->get_data()['occurrences'] );
+	}
+
+	public function test_batch_writes_nothing_at_all_when_one_date_of_the_run_is_bad(): void {
+		$this->asAdmin();
+		$service = $this->createEventService( 'Seminar', 5 );
+
+		$entries      = $this->runOf( 3 );
+		$entries[ 1 ] = array( 'start_utc' => $this->sql( 2, '20:00' ), 'end_utc' => $this->sql( 2, '18:00' ) );
+
+		$response = $this->batchRequest( (int) $service['id'], $entries, array( 'capacity' => 12 ) );
+		self::assertSame( 400, $response->get_status() );
+		// The complaint names the position in the run, counting from 1 the way the preview numbers it.
+		self::assertSame( 'Date 2 of this run ends before it starts.', $response->get_data()['data']['detail'] );
+
+		// All or nothing: the first entry was perfectly valid and must not have survived.
+		$list = $this->request( 'GET', '/reservant/v1/admin/occurrences', array( 'service_id' => $service['id'] ) );
+		self::assertSame( array(), $list->get_data()['occurrences'] );
+	}
+
+	public function test_batch_derives_capacity_from_the_seat_map_and_ignores_what_was_sent(): void {
+		$this->asAdmin();
+		$map     = $this->createSeatMap();
+		$service = $this->createSeatMappedService( 'GridShow', (int) $map['id'] );
+
+		// 2 rows x 4 seats. Same override the single POST performs, applied to the whole run.
+		$response = $this->batchRequest( (int) $service['id'], $this->runOf( 2 ), array( 'capacity' => 999 ) );
+		self::assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+
+		foreach ( $response->get_data()['occurrences'] as $row ) {
+			self::assertSame( 8, $row['capacity'] );
+		}
+	}
+
+	public function test_batch_requires_an_event_service(): void {
+		$this->asAdmin();
+		$appointment = $this->createAppointmentService();
+
+		$response = $this->batchRequest( (int) $appointment['id'], $this->runOf( 2 ), array( 'capacity' => 4 ) );
+		self::assertSame( 400, $response->get_status() );
+	}
+
+	public function test_batch_refuses_a_run_with_no_dates_in_it(): void {
+		$this->asAdmin();
+		$service = $this->createEventService( 'Seminar', 5 );
+
+		$response = $this->batchRequest( (int) $service['id'], array(), array( 'capacity' => 4 ) );
+		self::assertSame( 400, $response->get_status() );
+	}
+
+	public function test_batch_refuses_a_run_longer_than_the_ceiling(): void {
+		$this->asAdmin();
+		$service = $this->createEventService( 'Seminar', 5 );
+
+		// The client holds the same ceiling (`occurrenceRule.ts`'s MAX_RUN), so this is the server
+		// keeping its own line against a caller that does not - "every day until 2027" is otherwise
+		// about five hundred inserts from one press.
+		$response = $this->batchRequest( (int) $service['id'], $this->runOf( 201 ), array( 'capacity' => 4 ) );
+		self::assertSame( 400, $response->get_status() );
+
+		$list = $this->request( 'GET', '/reservant/v1/admin/occurrences', array( 'service_id' => $service['id'] ) );
+		self::assertSame( array(), $list->get_data()['occurrences'] );
+	}
+
+	public function test_batch_accepts_a_date_the_event_already_runs_on(): void {
+		$this->asAdmin();
+		$service = $this->createEventService( 'Seminar', 5 );
+		$this->createOccurrence( (int) $service['id'], 5 );
+
+		// Deliberate, and the same answer the single POST gives: refusing a duplicate here would
+		// make the batch route stricter than the thing it repeats. The drawer's preview is where a
+		// clash is flagged, and the owner may genuinely want a second sitting at the same hour.
+		$response = $this->batchRequest( (int) $service['id'], $this->runOf( 1 ), array( 'capacity' => 5 ) );
+		self::assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+
+		$list = $this->request( 'GET', '/reservant/v1/admin/occurrences', array( 'service_id' => $service['id'] ) );
+		self::assertCount( 2, $list->get_data()['occurrences'] );
+	}
+
+	public function test_batch_is_gated_on_manage_settings_like_every_other_configuration_write(): void {
+		$this->asAdmin();
+		$service = $this->createEventService( 'Seminar', 5 );
+		$entries = $this->runOf( 1 );
+
+		$this->asAnonymous();
+		self::assertSame( 401, $this->batchRequest( (int) $service['id'], $entries )->get_status() );
+
+		$this->asBookingManager();
+		self::assertSame( 403, $this->batchRequest( (int) $service['id'], $entries )->get_status() );
+	}
+
+	public function test_seat_map_create_builds_the_grid_and_returns_labelled_seats(): void {
+		$this->asAdmin();
+		$created = $this->createSeatMap();
 
 		self::assertSame( 'Grid hall', $created['name'] );
-		self::assertSame( self::GRID_SPEC, $created['spec'] );
-		$seatKinds = array_column( $created['seats'], 'kind' );
-		self::assertCount( 8, array_filter( $seatKinds, static fn ( string $kind ): bool => 'seat' === $kind ) );
+		self::assertSame( array( 'rows' => 2, 'cols' => 4 ), $created['grid'] );
+		self::assertSame( array(), $created['zones'] );
+		self::assertCount( 8, $created['seats'] );
+		self::assertSame( 'A1', $created['seats'][0]['seat_label'] );
+		self::assertSame( 'B4', $created['seats'][7]['seat_label'] );
+		self::assertFalse( $created['seats'][0]['named'] );
+		self::assertNull( $created['seats'][0]['zone_id'] );
 	}
 
-	public function test_seat_map_create_with_a_bad_spec_surfaces_the_parser_message(): void {
+	public function test_seat_map_create_with_zones_and_an_override_returns_them_resolved(): void {
 		$this->asAdmin();
-		$response = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => 'Broken', 'spec' => 'nonsense' ) );
-		self::assertSame( 400, $response->get_status() );
-		self::assertSame( 'Expected "rows X-Y".', $response->get_data()['data']['detail'] );
+		$body                       = self::layoutBody( 1, 3 );
+		$body['zones']              = array(
+			array(
+				'name'         => 'VIP',
+				'palette_slot' => 2,
+				'kind'         => 'percent',
+				'amount'       => 20,
+			),
+		);
+		$body['seats'][0]['zone']   = 0;
+		$body['seats'][1]['zone']   = 0;
+		$body['seats'][2]['name']   = 'Box 1';
+		$response                   = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => 'Zoned' ) + $body );
+		self::assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+
+		$created = $response->get_data();
+		self::assertCount( 1, $created['zones'] );
+		$zone = $created['zones'][0];
+		self::assertSame( 'VIP', $zone['name'] );
+		self::assertSame( 2, $zone['palette_slot'] );
+		self::assertSame( 'percent', $zone['kind'] );
+		self::assertSame( 20, $zone['amount'] );
+		self::assertGreaterThan( 0, $zone['id'] );
+
+		// The payload's zone INDEX comes back as the stored zone's id, and the override comes
+		// back pinned (`named`) so the editor can tell it from an auto label on reload.
+		self::assertSame( $zone['id'], $created['seats'][0]['zone_id'] );
+		self::assertSame( $zone['id'], $created['seats'][1]['zone_id'] );
+		self::assertNull( $created['seats'][2]['zone_id'] );
+		self::assertSame( 'Box 1', $created['seats'][2]['seat_label'] );
+		self::assertTrue( $created['seats'][2]['named'] );
+		self::assertFalse( $created['seats'][0]['named'] );
 	}
 
-	public function test_seat_map_put_replaces_seats_when_unclaimed(): void {
+	public function test_seat_map_create_with_a_bad_layout_surfaces_the_layout_sentence(): void {
+		$this->asAdmin();
+		$body          = self::layoutBody( 2, 2 );
+		$body['seats'] = array();
+		$response      = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => 'Broken' ) + $body );
+		self::assertSame( 400, $response->get_status() );
+		self::assertSame( 'A seat map needs at least one seat.', $response->get_data()['data']['detail'] );
+	}
+
+	public function test_seat_map_create_with_a_duplicate_label_is_refused_with_the_name(): void {
+		$this->asAdmin();
+		$body                     = self::layoutBody( 1, 2 );
+		$body['seats'][0]['name'] = 'X1';
+		$body['seats'][1]['name'] = 'X1';
+		$response                 = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => 'Doubled' ) + $body );
+		self::assertSame( 400, $response->get_status() );
+		self::assertSame( 'Seat names must be unique - "X1" appears twice.', $response->get_data()['data']['detail'] );
+	}
+
+	public function test_seat_map_create_with_an_unknown_zone_index_is_refused(): void {
+		$this->asAdmin();
+		$body                     = self::layoutBody( 1, 2 );
+		$body['seats'][0]['zone'] = 5;
+		$response                 = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => 'Dangling' ) + $body );
+		self::assertSame( 400, $response->get_status() );
+		self::assertSame( 'A seat names a zone the map does not have.', $response->get_data()['data']['detail'] );
+	}
+
+	public function test_seat_map_put_replaces_the_layout_when_unclaimed(): void {
 		$this->asAdmin();
 		$map = $this->createSeatMap();
 
 		$updated = $this->jsonRequest(
 			'PUT',
 			"/reservant/v1/admin/seat-maps/{$map['id']}",
-			array( 'name' => 'Grid hall v2', 'spec' => 'rows A-C, 2 per row' )
+			array( 'name' => 'Grid hall v2' ) + self::layoutBody( 3, 2 )
 		);
 		self::assertSame( 200, $updated->get_status(), (string) wp_json_encode( $updated->get_data() ) );
 		self::assertSame( 'Grid hall v2', $updated->get_data()['name'] );
-		$seatKinds = array_column( $updated->get_data()['seats'], 'kind' );
-		self::assertCount( 6, array_filter( $seatKinds, static fn ( string $kind ): bool => 'seat' === $kind ) );
+		self::assertSame( array( 'rows' => 3, 'cols' => 2 ), $updated->get_data()['grid'] );
+		self::assertCount( 6, $updated->get_data()['seats'] );
+	}
+
+	public function test_seat_map_put_with_only_a_name_renames_without_touching_the_grid(): void {
+		$this->asAdmin();
+		$map     = $this->createSeatMap();
+		$seatIds = array_column( $map['seats'], 'id' );
+
+		$renamed = $this->jsonRequest( 'PUT', "/reservant/v1/admin/seat-maps/{$map['id']}", array( 'name' => 'Renamed hall' ) );
+		self::assertSame( 200, $renamed->get_status(), (string) wp_json_encode( $renamed->get_data() ) );
+		self::assertSame( 'Renamed hall', $renamed->get_data()['name'] );
+		// The very same rows, not an equivalent rebuild: a rename must not cycle seat ids a
+		// future claim would then dangle on.
+		self::assertSame( $seatIds, array_column( $renamed->get_data()['seats'], 'id' ) );
+	}
+
+	public function test_seat_map_put_rederives_the_capacity_of_existing_occurrences(): void {
+		$this->asAdmin();
+		$map        = $this->createSeatMap();
+		$service    = $this->createSeatMappedService( 'GridShow', (int) $map['id'] );
+		$occurrence = $this->createOccurrence( (int) $service['id'] );
+		self::assertSame( 8, $occurrence['capacity'] );
+
+		$response = $this->jsonRequest(
+			'PUT',
+			"/reservant/v1/admin/seat-maps/{$map['id']}",
+			array( 'name' => 'Grid hall' ) + self::layoutBody( 1, 2 )
+		);
+		self::assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+
+		global $wpdb;
+		$fresh = ( new \Reservant\Infrastructure\Db\OccurrenceRepository( $wpdb ) )->find( (int) $occurrence['id'] );
+		self::assertSame( 2, $fresh['capacity'], 'a resized map must not leave an occurrence advertising the old seat count' );
 	}
 
 	public function test_seat_map_put_after_a_seat_claim_is_refused_referenced_and_leaves_it_unchanged(): void {
@@ -393,25 +655,40 @@ final class AdminEventsTest extends ReservantTestCase {
 		$response = $this->jsonRequest(
 			'PUT',
 			"/reservant/v1/admin/seat-maps/{$map['id']}",
-			array( 'name' => 'Grid hall v2', 'spec' => 'rows A-C, 2 per row' )
+			array( 'name' => 'Grid hall v2' ) + self::layoutBody( 3, 2 )
 		);
 		self::assertSame( 409, $response->get_status() );
 		self::assertSame( 'referenced', $response->get_data()['message'] );
 
 		$fetched = $this->request( 'GET', "/reservant/v1/admin/seat-maps/{$map['id']}" );
-		self::assertSame( self::GRID_SPEC, $fetched->get_data()['spec'] );
+		self::assertSame( array( 'rows' => 2, 'cols' => 4 ), $fetched->get_data()['grid'] );
+		self::assertCount( 8, $fetched->get_data()['seats'] );
 	}
 
-	public function test_seat_map_delete_unreferenced_removes_it_and_its_seats(): void {
+	public function test_seat_map_delete_unreferenced_removes_it_with_its_seats_and_zones(): void {
 		$this->asAdmin();
-		$map = $this->createSeatMap();
+		$body                     = self::layoutBody( 2, 4 );
+		$body['zones']            = array(
+			array(
+				'name'         => 'VIP',
+				'palette_slot' => 0,
+				'kind'         => 'flat',
+				'amount'       => 500,
+			),
+		);
+		$body['seats'][0]['zone'] = 0;
+		$response                 = $this->jsonRequest( 'POST', '/reservant/v1/admin/seat-maps', array( 'name' => 'Grid hall' ) + $body );
+		self::assertSame( 201, $response->get_status() );
+		$map = $response->get_data();
 
 		$response = $this->request( 'DELETE', "/reservant/v1/admin/seat-maps/{$map['id']}" );
 		self::assertSame( 204, $response->get_status() );
 		self::assertSame( 404, $this->request( 'GET', "/reservant/v1/admin/seat-maps/{$map['id']}" )->get_status() );
 
 		global $wpdb;
-		self::assertSame( array(), ( new \Reservant\Infrastructure\Db\SeatMapRepository( $wpdb ) )->seatsForMap( (int) $map['id'] ) );
+		$repo = new \Reservant\Infrastructure\Db\SeatMapRepository( $wpdb );
+		self::assertSame( array(), $repo->seatsForMap( (int) $map['id'] ) );
+		self::assertSame( array(), $repo->zonesForMap( (int) $map['id'] ), 'zone rows must not outlive their map' );
 	}
 
 	/**
@@ -451,7 +728,7 @@ final class AdminEventsTest extends ReservantTestCase {
 		$response = $this->jsonRequest(
 			'PUT',
 			"/reservant/v1/admin/seat-maps/{$map['id']}",
-			array( 'spec' => 'rows A-C, 2 per row' )
+			self::layoutBody( 3, 2 )
 		);
 		self::assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 	}
@@ -545,7 +822,7 @@ final class AdminEventsTest extends ReservantTestCase {
 		$response = $this->underSabotage(
 			'/^\s*SELECT\s+id\s+FROM\s+\S*reservant_seat_maps\b.*FOR UPDATE/is',
 			'SELECT id FROM reservant_no_such_table WHERE 1 = 1',
-			fn (): \WP_REST_Response => $this->jsonRequest( 'PUT', "/reservant/v1/admin/seat-maps/{$map['id']}", array( 'name' => 'Renamed', 'spec' => self::GRID_SPEC ) )
+			fn (): \WP_REST_Response => $this->jsonRequest( 'PUT', "/reservant/v1/admin/seat-maps/{$map['id']}", array( 'name' => 'Renamed' ) + self::layoutBody( 2, 4 ) )
 		);
 
 		self::assertSame( 409, $response->get_status() );
@@ -568,7 +845,7 @@ final class AdminEventsTest extends ReservantTestCase {
 		$response = $this->underSabotage(
 			'/^\s*DELETE\s+FROM\s+\S*reservant_seats\b/is',
 			'DELETE FROM reservant_no_such_table WHERE 1 = 1',
-			fn (): \WP_REST_Response => $this->jsonRequest( 'PUT', "/reservant/v1/admin/seat-maps/{$map['id']}", array( 'name' => 'Grid hall', 'spec' => self::GRID_SPEC ) )
+			fn (): \WP_REST_Response => $this->jsonRequest( 'PUT', "/reservant/v1/admin/seat-maps/{$map['id']}", array( 'name' => 'Grid hall' ) + self::layoutBody( 2, 4 ) )
 		);
 
 		self::assertSame( 409, $response->get_status() );

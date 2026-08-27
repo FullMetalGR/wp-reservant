@@ -97,7 +97,7 @@ final class AuditLog {
 	}
 
 	/**
-	 * The full trail for one booking, oldest first - the admin detail view (AGENTS.md Task 10).
+	 * The full trail for one booking, oldest first - the admin detail view.
 	 *
 	 * @return list<array<string, mixed>>
 	 */

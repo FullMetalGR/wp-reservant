@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { addDays, format, parseISO } from 'date-fns';
 import { bootConfig } from '../boot';
+import { OCCURRENCE_SEATS_KEY } from '../../shared';
 import { apiFetch } from './client';
 import type {
 	AvailabilityException,
@@ -22,15 +23,18 @@ import type {
 	ManualBookingRequest,
 	ManualBookingSegment,
 	Occurrence,
+	OccurrenceSeats,
 	OccurrencesResponse,
 	Resource,
 	ResourcesResponse,
 	SeatMap,
+	SeatMapGrid,
 	SeatMapsResponse,
 	Service,
 	ServicesResponse,
 	SettingsPayload,
 	WpUser,
+	ZoneKind,
 } from './types';
 
 /** A date-only range, `to` exclusive - matches `CalendarAdminController::window()`. */
@@ -74,7 +78,7 @@ export function useBookings( filters: BookingFilters ): UseQueryResult< BookingL
 	} );
 }
 
-/** `GET /admin/bookings/{uuid}` - the summary shape plus the full audit trail, for `BookingDrawer`. */
+/** `GET /admin/bookings/{uuid}` - the summary shape plus the full audit trail, for `BookingModal`. */
 export function useBooking( uuid: string ): UseQueryResult< BookingDetail, Error > {
 	return useQuery( {
 		queryKey: [ 'booking', uuid ],
@@ -110,7 +114,7 @@ export function useCalendar( range: CalendarRange, resourceId?: number ): UseQue
  * these catalogs are small (tens of rows), every consumer already renders a filtered VIEW of them,
  * and a single cached copy means a status change made on one screen is reflected everywhere on the
  * next invalidation instead of only in whichever variant happened to be cached. Consumers that must
- * not offer an inactive row - `CalendarScreen`'s staff picker and `ManualBookingDrawer`'s
+ * not offer an inactive row - `CalendarScreen`'s staff picker and `ManualBookingModal`'s
  * service/staff selects, which feed NEW bookings - filter on `status` themselves, and those filters
  * are load-bearing precisely because of this.
  */
@@ -123,10 +127,16 @@ export function useServices(): UseQueryResult< Service[], Error > {
 	} );
 }
 
-export function useResources(): UseQueryResult< Resource[], Error > {
+/**
+ * The listing is floor - registered on every packaging, unlike the staff write verbs (owned
+ * by VERB rather than by path) - so `enabled` no longer dodges a 404; it lets a screen skip
+ * fetching a list it will not render.
+ */
+export function useResources( enabled = true ): UseQueryResult< Resource[], Error > {
 	return useQuery( {
 		queryKey: [ 'resources' ],
 		queryFn: async () => ( await apiFetch< ResourcesResponse >( `/admin/resources${ toQueryString( FULL_CATALOG ) }` ) ).resources,
+		enabled,
 	} );
 }
 
@@ -140,10 +150,31 @@ export function useOccurrences( serviceId: number ): UseQueryResult< Occurrence[
 	} );
 }
 
-export function useSeatMaps(): UseQueryResult< SeatMap[], Error > {
+/**
+ * GET /occurrences/{id}/seats - the PUBLIC picker route, reached with the admin's cookie just as
+ * well: the wizard's seat grid and the widget's read the same wire shape by design, zones
+ * price-resolved server-side. Enabled only once an occurrence is chosen, and never cached as
+ * fresh: `claimed` is live contention, and a stale grid sells a seat the next click will 409.
+ */
+export function useOccurrenceSeats( occurrenceId: number | null ): UseQueryResult< OccurrenceSeats, Error > {
+	return useQuery( {
+		queryKey: [ OCCURRENCE_SEATS_KEY, occurrenceId ],
+		queryFn: () => apiFetch< OccurrenceSeats >( `/occurrences/${ occurrenceId }/seats` ),
+		enabled: null !== occurrenceId,
+		staleTime: 0,
+	} );
+}
+
+/**
+ * `enabled` exists for the entitlement gate: `GET /admin/seat-maps` is registered only on a site
+ * whose licence carries the addon (`AdminRoutes`), so a caller on any other packaging passes
+ * `entitled( 'seat-maps' )` here rather than collecting a guaranteed 404 on every mount.
+ */
+export function useSeatMaps( enabled = true ): UseQueryResult< SeatMap[], Error > {
 	return useQuery( {
 		queryKey: [ 'seat-maps' ],
 		queryFn: async () => ( await apiFetch< SeatMapsResponse >( '/admin/seat-maps' ) ).seat_maps,
+		enabled,
 	} );
 }
 
@@ -151,6 +182,47 @@ export function useSettings(): UseQueryResult< SettingsPayload, Error > {
 	return useQuery( {
 		queryKey: [ 'settings' ],
 		queryFn: () => apiFetch< SettingsPayload >( '/admin/settings' ),
+	} );
+}
+
+/**
+ * What `GET|PUT /admin/opening-hours` answers with: the implicit staff member's week as bare
+ * rules, no resource id anywhere. The id-less shape is the route's enforcement, not an economy
+ * (`OpeningHoursAdminController`) - returning the id would publish the very thing the path keeps
+ * out of the client's hands.
+ */
+interface OpeningHoursResponse {
+	rules: RuleInput[];
+}
+
+/** `GET /admin/opening-hours` - the week Settings > Opening hours edits on a site without the staff addon. */
+export function useOpeningHours(): UseQueryResult< RuleInput[], Error > {
+	return useQuery( {
+		queryKey: [ 'opening-hours' ],
+		queryFn: async () => ( await apiFetch< OpeningHoursResponse >( '/admin/opening-hours' ) ).rules,
+	} );
+}
+
+/**
+ * `PUT /admin/opening-hours` - replace-all, exactly as a staff save replaces a week, so the caller
+ * must send the WHOLE week every time; an omitted day is a closed day. Invalidates `calendar`
+ * alongside its own key for `useSaveResource`'s reason: these rules ARE a resource's rules, and
+ * the grid reads them.
+ */
+export function useSaveOpeningHours(): UseMutationResult< RuleInput[], Error, RuleInput[] > {
+	const queryClient = useQueryClient();
+	return useMutation( {
+		mutationFn: async ( rules: RuleInput[] ) =>
+			(
+				await apiFetch< OpeningHoursResponse >( '/admin/opening-hours', {
+					method: 'PUT',
+					body: JSON.stringify( { rules } ),
+				} )
+			).rules,
+		onSuccess: () => {
+			void queryClient.invalidateQueries( { queryKey: [ 'opening-hours' ] } );
+			void queryClient.invalidateQueries( { queryKey: [ 'calendar' ] } );
+		},
 	} );
 }
 
@@ -192,8 +264,33 @@ export function useWpUser( id: number | null ): UseQueryResult< WpUser, Error > 
 // not (the brief's own invalidation table).
 // ---------------------------------------------------------------------------------------------
 
-export interface ServiceSaveInput extends Partial< Omit< Service, 'id' | 'wc_product_id' | 'created_at' | 'updated_at' > > {
+export interface ServiceSaveInput
+	extends Partial<
+		Omit<
+			Service,
+			// The derived fields ride out with the row but never back in - the occurrence routes
+			// own an event's dates, and `has_active_bookings` was never a column either.
+			'id' | 'wc_product_id' | 'created_at' | 'updated_at' | 'has_active_bookings' | 'occurrences_total' | 'occurrences_upcoming' | 'next_start_utc'
+		>
+	> {
 	id?: number;
+}
+
+
+/**
+ * Folds a freshly saved row into its list's cache before the invalidation refetch lands. The
+ * save mutations invalidate their list, but invalidation refetches in the BACKGROUND - and the
+ * create pages navigate to `#/{saved.id}` in `onSuccess`, so for the width of that refetch the
+ * detail route would resolve the new id against a list that does not hold it yet and flash its
+ * not-found notice. Seeding the cache with the row in hand closes that window; the refetch still
+ * lands and remains the authority.
+ */
+function seedListRow< T extends { id: number } >( old: T[] | undefined, saved: T ): T[] {
+	if ( undefined === old ) {
+		return [ saved ];
+	}
+	const replaced = old.some( ( row ) => row.id === saved.id );
+	return replaced ? old.map( ( row ) => ( row.id === saved.id ? saved : row ) ) : [ ...old, saved ];
 }
 
 export function useSaveService(): UseMutationResult< Service, Error, ServiceSaveInput > {
@@ -203,7 +300,8 @@ export function useSaveService(): UseMutationResult< Service, Error, ServiceSave
 			undefined === id
 				? apiFetch< Service >( '/admin/services', { method: 'POST', body: JSON.stringify( patch ) } )
 				: apiFetch< Service >( `/admin/services/${ id }`, { method: 'PUT', body: JSON.stringify( patch ) } ),
-		onSuccess: () => {
+		onSuccess: ( saved ) => {
+			queryClient.setQueryData< Service[] >( [ 'services' ], ( old ) => seedListRow( old, saved ) );
 			void queryClient.invalidateQueries( { queryKey: [ 'services' ] } );
 		},
 	} );
@@ -245,6 +343,26 @@ export function useSaveResource(): UseMutationResult< Resource, Error, ResourceS
 			undefined === id
 				? apiFetch< Resource >( '/admin/resources', { method: 'POST', body: JSON.stringify( patch ) } )
 				: apiFetch< Resource >( `/admin/resources/${ id }`, { method: 'PUT', body: JSON.stringify( patch ) } ),
+		onSuccess: ( saved ) => {
+			queryClient.setQueryData< Resource[] >( [ 'resources' ], ( old ) => seedListRow( old, saved ) );
+			void queryClient.invalidateQueries( { queryKey: [ 'resources' ] } );
+			void queryClient.invalidateQueries( { queryKey: [ 'calendar' ] } );
+		},
+	} );
+}
+
+/**
+ * `DELETE /admin/resources/{id}` - a physical delete (`ResourcesAdminController::destroy()` takes
+ * the rules and blackout dates down with the row), refused with 409 `referenced` while any booking
+ * still names this staff member. Invalidates `calendar` alongside `resources`, exactly as
+ * `useSaveResource` does and for the section comment's reason: the grid is drawn per staff member,
+ * so a deletion that only refreshed the catalog would leave it showing a column for somebody who
+ * no longer exists.
+ */
+export function useDeleteResource(): UseMutationResult< void, Error, number > {
+	const queryClient = useQueryClient();
+	return useMutation( {
+		mutationFn: ( id: number ) => apiFetch< void >( `/admin/resources/${ id }`, { method: 'DELETE' } ),
 		onSuccess: () => {
 			void queryClient.invalidateQueries( { queryKey: [ 'resources' ] } );
 			void queryClient.invalidateQueries( { queryKey: [ 'calendar' ] } );
@@ -339,6 +457,40 @@ export function useSaveOccurrence(): UseMutationResult< Occurrence, Error, Occur
 	} );
 }
 
+/**
+ * `OccurrencesAdminController::createBatch()` - a whole run of dates filed in one request.
+ *
+ * Deliberately its own hook rather than a mode of `useSaveOccurrence`, because the two answer
+ * different questions. That one files or patches ONE occurrence and hands the row back; this one is
+ * all-or-nothing across N, so a rejection here means nothing at all landed and the composer's preview
+ * is still an accurate account of what the owner asked for. Folding them together would blur
+ * exactly that difference at the call site.
+ */
+export interface OccurrenceBatchInput {
+	service_id: number;
+	/** Omitted for a seat-mapped event, whose capacity the server derives from the grid. */
+	capacity?: number;
+	/** One shared capacity across the run - the server takes no per-entry override. */
+	occurrences: { start_utc: string; end_utc: string }[];
+}
+
+export function useCreateOccurrences(): UseMutationResult< Occurrence[], Error, OccurrenceBatchInput > {
+	const queryClient = useQueryClient();
+	return useMutation( {
+		mutationFn: async ( body: OccurrenceBatchInput ) =>
+			(
+				await apiFetch< OccurrencesResponse >( '/admin/occurrences/batch', {
+					method: 'POST',
+					body: JSON.stringify( body ),
+				} )
+			).occurrences,
+		onSuccess: () => {
+			void queryClient.invalidateQueries( { queryKey: [ 'occurrences' ] } );
+			void queryClient.invalidateQueries( { queryKey: [ 'calendar' ] } );
+		},
+	} );
+}
+
 /** DELETE /admin/occurrences/{id} - a soft cancel (`OccurrenceRepository::cancel()`), refused with 409 `referenced` while any booking actively holds it. */
 export function useCancelOccurrence(): UseMutationResult< void, Error, number > {
 	const queryClient = useQueryClient();
@@ -351,13 +503,32 @@ export function useCancelOccurrence(): UseMutationResult< void, Error, number > 
 	} );
 }
 
+/** One tile of the save payload; a present `name` is an override, `zone` indexes the payload's zones. */
+export interface SeatMapSaveSeat {
+	row: number;
+	col: number;
+	name?: string;
+	zone?: number;
+}
+
+/** A zone of the save payload - no id: the server replaces zones whole and mints fresh rows. */
+export interface SeatMapSaveZone {
+	name: string;
+	palette_slot: number;
+	kind: ZoneKind;
+	amount: number;
+}
+
+/** The grid editor's whole layout, saved in one act (`SeatMapLayout::fromPayload()`'s input plus the name). */
 export interface SeatMapSaveInput {
 	id?: number;
 	name: string;
-	spec: string;
+	grid: SeatMapGrid;
+	zones: SeatMapSaveZone[];
+	seats: SeatMapSaveSeat[];
 }
 
-/** POST/PUT /admin/seat-maps - a 400 carries the parser's own message verbatim in `detail`; a PUT may 409 `referenced` once any seat is claimed. */
+/** POST/PUT /admin/seat-maps - a 400 carries the layout's own sentence verbatim in `detail`; a PUT may 409 `referenced` once any seat is claimed. */
 export function useSaveSeatMap(): UseMutationResult< SeatMap, Error, SeatMapSaveInput > {
 	const queryClient = useQueryClient();
 	return useMutation( {
@@ -365,7 +536,8 @@ export function useSaveSeatMap(): UseMutationResult< SeatMap, Error, SeatMapSave
 			undefined === id
 				? apiFetch< SeatMap >( '/admin/seat-maps', { method: 'POST', body: JSON.stringify( patch ) } )
 				: apiFetch< SeatMap >( `/admin/seat-maps/${ id }`, { method: 'PUT', body: JSON.stringify( patch ) } ),
-		onSuccess: () => {
+		onSuccess: ( saved ) => {
+			queryClient.setQueryData< SeatMap[] >( [ 'seat-maps' ], ( old ) => seedListRow( old, saved ) );
 			void queryClient.invalidateQueries( { queryKey: [ 'seat-maps' ] } );
 		},
 	} );
@@ -452,7 +624,7 @@ export function useDeactivateLicense(): UseMutationResult< LicenseStatus, Error,
 
 /**
  * Every booking lifecycle mutation (approve/reject/cancel/outcome/manual create) shares the same
- * aftermath: the list, the calendar and (if `BookingDrawer` is open on this same booking) the
+ * aftermath: the list, the calendar and (if `BookingModal` is open on this same booking) the
  * detail view may now all be showing a stale row, so every cache key is invalidated together
  * rather than each call site repeating the trio.
  */
@@ -524,11 +696,11 @@ export interface AvailabilityOptions {
 
 /**
  * `GET /admin/availability` (`AvailabilityAdminController`, appointment branch): the manual
- * booking drawer's slot list. `items` is the ordered chain (`ManualBookingSegment` - the same
+ * booking wizard's slot list. `items` is the ordered chain (`ManualBookingSegment` - the same
  * `{service_id, resource_id?}` shape `POST /admin/bookings`'s own `appointment.segments` takes, so
- * a chosen start/segment combination here is guaranteed accepted there too - AGENTS.md Task 10's
- * "every start this endpoint offers is a start `POST /admin/bookings` accepts"), JSON-encoded
- * exactly as the endpoint's `items` query param expects. Disabled until every segment names a real
+ * a chosen start/segment combination here is guaranteed accepted there too: every start this
+ * endpoint offers is a start `POST /admin/bookings` accepts), JSON-encoded exactly as the
+ * endpoint's `items` query param expects. Disabled until every segment names a real
  * service - an empty or half-built chain would 400.
  */
 export function useAdminAvailability(

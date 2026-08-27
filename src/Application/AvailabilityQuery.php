@@ -16,7 +16,7 @@ use Reservant\Infrastructure\Db\ResourceRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
 
 /**
- * Advisory availability (AGENTS.md section 2.4): translate stored rows into the pure domain engine and
+ * Advisory availability: translate stored rows into the pure domain engine and
  * hand back the chain starts it finds. A returned slot may be gone 200ms later - HoldBooking is
  * the only authority.
  */
@@ -42,7 +42,7 @@ final class AvailabilityQuery {
 
 	/**
 	 * @param list<SegmentChoice> $segmentChoices ordered chain
-	 * @param bool $ignoreWindow Admin relaxation (AGENTS.md Task 10): skips the lead-time/horizon
+	 * @param bool $ignoreWindow Admin relaxation: skips the lead-time/horizon
 	 *                           clamps ONLY - `$fromUtc`/`$toUtc` still bound the result. Mirrors
 	 *                           `HoldBooking`'s `admin` flag (including allowing already-past starts,
 	 *                           the backdating ruling), so the admin availability endpoint offers
@@ -116,7 +116,7 @@ final class AvailabilityQuery {
 		);
 
 		/**
-		 * Last word on what the customer is offered (AGENTS.md section 7). Applied on the ONE path
+		 * Last word on what the customer is offered. Applied on the ONE path
 		 * both the public and admin endpoints reach, so `$ignoreWindow` cannot fork the two apart.
 		 *
 		 * @param list<\DateTimeImmutable> $starts

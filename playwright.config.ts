@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * The Playwright config for Reservant's admin-SPA smoke test (AGENTS.md P4, final task): runs
+ * The Playwright config for Reservant's admin-SPA smoke test: runs
  * against a local `wp-env` instance the caller is responsible for starting first (`npx wp-env
  * start`), with the React bundle already built (`npm run build`) - `Admin\AdminPage` enqueues
  * nothing at all until `build/admin.asset.php` exists, same as CI's `assets`/`integration-and-

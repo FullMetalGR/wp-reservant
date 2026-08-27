@@ -9,7 +9,7 @@ use Reservant\Domain\Enum\BookingStatus;
 use Reservant\Infrastructure\Db\BookingRepository;
 
 /**
- * Maps the WooCommerce order lifecycle onto Reservant bookings (AGENTS.md section 6): an order
+ * Maps the WooCommerce order lifecycle onto Reservant bookings: an order
  * reaching a paid status confirms its booking; an order reaching `cancelled`, `failed` or
  * `refunded` releases it. The order is found on `woocommerce_order_status_changed` and its booking
  * through `WooPaymentProvider::ORDER_UUID_META` - an order without that meta is not ours and is
@@ -22,7 +22,7 @@ use Reservant\Infrastructure\Db\BookingRepository;
  * `woocommerce_payment_complete` would only hand the same order over twice. What a single
  * status-shaped ear does NOT hear is a partial refund (no status change), and that is correct:
  * a partial refund is the owner compensating a customer whose booking still stands, not a
- * cancellation - AGENTS.md section 6 leaves refund decisions to the owner entirely.
+ * cancellation - refund decisions belong to the owner entirely.
  *
  * **Nothing here may throw at WooCommerce.** These hooks fire in the middle of checkout, of a
  * gateway's webhook handler, of an owner's order screen - all outside any Reservant transaction -

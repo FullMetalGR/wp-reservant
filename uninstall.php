@@ -1,7 +1,6 @@
 <?php
 /**
- * Uninstall handler (AGENTS.md section 3 and section 7: "keep data by default; purge only if the
- * user opted in").
+ * Uninstall handler: keep data by default; purge only if the user opted in.
  *
  * WordPress runs this file - and nothing else of the plugin - when the user DELETES Reservant from
  * the Plugins screen. Deactivation never reaches it. Because the plugin itself is not loaded here,
@@ -17,7 +16,7 @@
  *   `true ===`, not truthy: a missing option, a corrupt option, a `1`, a `"yes"`, or an option
  *   written by some future version with a different shape all mean "keep the data". The default in
  *   `Settings::DEFAULTS` is `false`, so silence is always "keep".
- * - It drops only the thirteen `{$wpdb->prefix}reservant_*` tables and deletes only six
+ * - It drops only the fourteen `{$wpdb->prefix}reservant_*` tables and deletes only six
  *   `reservant_*` options, each named in full. No `LIKE`, no wildcard, no loop over a discovered
  *   set - nothing else in the database can be reached from here. `reservant_license` is among them
  *   because it holds the owner's license key: a purge the owner asked for that left a credential
@@ -55,6 +54,7 @@ $reservant_tables = array(
 	'reservant_resource_days',
 	'reservant_occurrences',
 	'reservant_seats',
+	'reservant_seat_map_zones',
 	'reservant_seat_maps',
 	'reservant_availability_exceptions',
 	'reservant_availability_rules',

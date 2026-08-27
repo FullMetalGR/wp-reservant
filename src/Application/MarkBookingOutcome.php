@@ -9,7 +9,7 @@ use Reservant\Infrastructure\Db\AuditLog;
 use Reservant\Infrastructure\Db\BookingRepository;
 
 /**
- * Attendance bookkeeping on a booking that already happened (AGENTS.md status diagram: `confirmed`
+ * Attendance bookkeeping on a booking that already happened (`confirmed`
  * -> `completed`/`no_show`). Like `ConfirmBooking`, this is one guarded UPDATE - `transition()` is
  * itself the atomic, race-safe step, so no lock is needed to serialise it against a rival writer.
  *

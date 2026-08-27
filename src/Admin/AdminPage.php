@@ -4,10 +4,13 @@ declare( strict_types=1 );
 namespace Reservant\Admin;
 
 use Reservant\Settings;
+use Reservant\Licensing\Entitlements;
+use Reservant\Licensing\Feature;
+use Reservant\Licensing\SiteEntitlements;
 
 /**
- * The wp-admin chassis for the React SPA (AGENTS.md P4, "Screens and menu"): a top-level
- * "Reservant" menu with six capability-gated submenus for an owner/manager, or a single
+ * The wp-admin chassis for the React SPA: a top-level
+ * "Reservant" menu with capability-gated submenus for an owner/manager, or a single
  * "My Calendar" page for a staff-only viewer. Every page callback prints the same empty mount
  * point (`#reservant-admin-root`) with a `data-screen` attribute the SPA reads to pick its screen;
  * the bundle (`build/admin.js`) is enqueued only on these pages, never site-wide.
@@ -23,13 +26,69 @@ final class AdminPage {
 	private const HANDLE   = 'reservant-admin';
 	private const ICON     = 'dashicons-calendar-alt';
 
-	/** slug => data-screen value, for every page under the full (manager) menu. */
-	private const SUBMENU_SCREENS = array(
-		'reservant-services'  => 'services',
-		'reservant-staff'     => 'staff',
-		'reservant-events'    => 'events',
-		'reservant-seat-maps' => 'seat-maps',
-		'reservant-settings'  => 'settings',
+	/**
+	 * The manager's navigation, in the order it appears, and the single source of truth for it.
+	 *
+	 * `fullMenu()` builds the wp-admin menu from this list and `config()` hands the same list to
+	 * the SPA for its own rail. One list means the rail cannot drift from the menu - not in order,
+	 * not in labels, and not in which entries a given capability is allowed to see.
+	 *
+	 * `group` only sorts the rail: work you do today, then the things you set up once.
+	 *
+	 * `owners` is the packaging half: the features that make an entry worth showing,
+	 * where an EMPTY list means the floor - Calendar, Bookings and Settings are not features, have no
+	 * `Feature` case, and never leave. More than one owner means ANY of them is enough, which is what
+	 * the catalog needs: it is the screen for appointments and the screen for events, and a site that
+	 * bought either has somewhere to manage what it sells.
+	 *
+	 * @var list<array{screen:string,slug:string,cap:string,group:string,owners:list<Feature>}>
+	 */
+	private const NAV = array(
+		array(
+			'screen' => 'calendar',
+			'slug'   => 'reservant',
+			'cap'    => 'reservant_manage_bookings',
+			'group'  => 'today',
+			'owners' => array(),
+		),
+		array(
+			'screen' => 'bookings',
+			'slug'   => 'reservant-bookings',
+			'cap'    => 'reservant_manage_bookings',
+			'group'  => 'today',
+			'owners' => array(),
+		),
+		array(
+			'screen' => 'services',
+			'slug'   => 'reservant-services',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+			'owners' => array( Feature::Appointments, Feature::Events ),
+		),
+		array(
+			'screen' => 'staff',
+			'slug'   => 'reservant-staff',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+			'owners' => array( Feature::Staff ),
+		),
+		// No Events entry: the catalog (`services`) is the one screen for both service types -
+		// a second menu item pointing at the same records would be a
+		// duplicate, and its label already follows what the site sells (`labelFor()`).
+		array(
+			'screen' => 'seat-maps',
+			'slug'   => 'reservant-seat-maps',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+			'owners' => array( Feature::SeatMaps ),
+		),
+		array(
+			'screen' => 'settings',
+			'slug'   => 'reservant-settings',
+			'cap'    => 'reservant_manage_settings',
+			'group'  => 'setup',
+			'owners' => array(),
+		),
 	);
 
 	private readonly \wpdb $db;
@@ -55,10 +114,40 @@ final class AdminPage {
 				$this->maybeEnqueue( $hookSuffix );
 			}
 		);
+		add_filter(
+			'admin_body_class',
+			function ( string $classes ): string {
+				return $this->appBodyClass( $classes );
+			}
+		);
 	}
 
 	/**
-	 * Builds exactly one of: the full seven-page manager menu, the single staff my-calendar page,
+	 * Marks our own pages, and only our own pages, with `reservant-app`.
+	 *
+	 * The stylesheet uses that class to switch off the WordPress admin menu and footer so the
+	 * application can run full height with its own navigation rail. Scoping it to a body class
+	 * rather than switching the chrome off globally is what keeps every other screen in the site
+	 * exactly as WordPress drew it, including other plugins' screens.
+	 *
+	 * The screen id is compared against `$pageHooks`, populated by `menu()` on `admin_menu`, which
+	 * always runs before the body class is printed. Deriving it from the live screen rather than
+	 * from a flag set during enqueue means this does not depend on which of the two hooks fires
+	 * first.
+	 */
+	private function appBodyClass( string $classes ): string {
+		if ( ! function_exists( 'get_current_screen' ) ) {
+			return $classes;
+		}
+		$screen = get_current_screen();
+		if ( null === $screen || ! in_array( $screen->id, $this->pageHooks, true ) ) {
+			return $classes;
+		}
+		return trim( $classes . ' reservant-app' );
+	}
+
+	/**
+	 * Builds exactly one of: the full manager menu, the single staff my-calendar page,
 	 * or nothing at all - see the class docblock for why this has to be decided here rather than
 	 * relying on WordPress's own later per-page capability gate.
 	 */
@@ -89,38 +178,22 @@ final class AdminPage {
 			self::ICON
 		);
 
-		$this->pageHooks[] = (string) add_submenu_page(
-			self::TOP_SLUG,
-			__( 'Calendar', 'reservant' ),
-			__( 'Calendar', 'reservant' ),
-			'reservant_manage_bookings',
-			self::TOP_SLUG,
-			function (): void {
-				$this->render( 'calendar' );
-			}
-		);
+		$entitlements = self::entitlements();
 
-		$bookingsHook = add_submenu_page(
-			self::TOP_SLUG,
-			__( 'Bookings', 'reservant' ),
-			$this->bookingsMenuTitle(),
-			'reservant_manage_bookings',
-			'reservant-bookings',
-			function (): void {
-				$this->render( 'bookings' );
+		foreach ( self::NAV as $entry ) {
+			// wp-admin has to agree with the rail, or the boundary is decorative: a submenu page
+			// that is still registered is still reachable by anyone who types its URL, however
+			// carefully the rail avoids drawing a link to it.
+			if ( ! self::entitledToEntry( $entitlements, $entry['owners'] ) ) {
+				continue;
 			}
-		);
-		if ( is_string( $bookingsHook ) ) {
-			$this->pageHooks[] = $bookingsHook;
-		}
-
-		foreach ( self::SUBMENU_SCREENS as $slug => $screen ) {
-			$hook = add_submenu_page(
+			$screen = $entry['screen'];
+			$hook   = add_submenu_page(
 				self::TOP_SLUG,
-				self::submenuTitle( $screen ),
-				self::submenuTitle( $screen ),
-				'reservant_manage_settings',
-				$slug,
+				self::labelFor( $screen, $entitlements ),
+				$this->menuTitle( $screen, $entitlements ),
+				$entry['cap'],
+				$entry['slug'],
 				function () use ( $screen ): void {
 					$this->render( $screen );
 				}
@@ -144,14 +217,22 @@ final class AdminPage {
 		);
 	}
 
-	private static function submenuTitle( string $screen ): string {
+	/**
+	 * The owner-facing name of a screen, in one place, for the wp-admin menu and the SPA rail
+	 * alike. A label that lived in TypeScript as well as here would drift, and no test could
+	 * compare the two.
+	 */
+	private static function screenTitle( string $screen ): string {
 		return match ( $screen ) {
-			'services'  => __( 'Services', 'reservant' ),
-			'staff'     => __( 'Staff', 'reservant' ),
-			'events'    => __( 'Events', 'reservant' ),
-			'seat-maps' => __( 'Seat Maps', 'reservant' ),
-			'settings'  => __( 'Settings', 'reservant' ),
-			default     => $screen,
+			'calendar'    => __( 'Calendar', 'reservant' ),
+			'bookings'    => __( 'Bookings', 'reservant' ),
+			'services'    => __( 'Services', 'reservant' ),
+			'staff'       => __( 'Staff', 'reservant' ),
+			'events'      => __( 'Events', 'reservant' ),
+			'seat-maps'   => __( 'Seat maps', 'reservant' ),
+			'settings'    => __( 'Settings', 'reservant' ),
+			'my-calendar' => __( 'My Calendar', 'reservant' ),
+			default       => $screen,
 		};
 	}
 
@@ -182,7 +263,7 @@ final class AdminPage {
 		);
 		wp_set_script_translations( self::HANDLE, 'reservant' );
 
-		// Task 1: the build emits admin.css only once a later task pulls style content into the
+		// The build emits admin.css only once style content is pulled into the
 		// entry chain - registered when it exists, never assumed.
 		$cssFile = self::pluginPath() . 'build/admin.css';
 		if ( file_exists( $cssFile ) ) {
@@ -201,10 +282,10 @@ final class AdminPage {
 	}
 
 	/**
-	 * The SPA's boot config (AGENTS.md P4 spec): REST root, nonce, the current user's own
+	 * The SPA's boot config: REST root, nonce, the current user's own
 	 * Reservant caps (never the full set - `caps` narrows what the SPA lets that particular user
-	 * do, e.g. hiding action buttons for a staff-only viewer), currency, site timezone, and the
-	 * slot granularity.
+	 * do, e.g. hiding action buttons for a staff-only viewer), currency, site timezone, the
+	 * slot granularity, the site's week start, and the site's date/time display formats.
 	 *
 	 * `emailChoices` is the notification catalog (`Notifications\EmailCatalog::choices()`): the key
 	 * and the owner-facing label of every message this build can send, so the Settings screen
@@ -225,7 +306,7 @@ final class AdminPage {
 	 * screen to grey out, and no way to act on the answer. The bound domain and the check history
 	 * are the operator's business, not every logged-in user's.
 	 *
-	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,emailChoices:list<array{key:string,label:string}>,license:array{state:string,active:bool,masked_key:string,domain:string,last_checked_at:?string,grace_ends_at:?string}|null}
+	 * @return array{restRoot:string,nonce:string,caps:list<string>,currency:string,timezone:string,granularityMin:int,startOfWeek:int,dateFormat:string,timeFormat:string,emailChoices:list<array{key:string,label:string}>,license:array{state:string,active:bool,masked_key:string,domain:string,last_checked_at:?string,grace_ends_at:?string}|null,entitlements:list<string>,screens:list<array{screen:string,slug:string,label:string,url:string,group:string,pending:int}>,adminUrl:string}
 	 */
 	private function config(): array {
 		$caps = array_values(
@@ -242,8 +323,17 @@ final class AdminPage {
 			'currency'       => Settings::make()->currency(),
 			'timezone'       => wp_timezone_string(),
 			'granularityMin' => self::granularityMin(),
+			'startOfWeek'    => self::startOfWeek(),
+			'dateFormat'     => self::displayFormat( 'date_format', 'F j, Y' ),
+			'timeFormat'     => self::displayFormat( 'time_format', 'g:i a' ),
 			'emailChoices'   => \Reservant\Notifications\EmailCatalog::choices(),
 			'license'        => self::license(),
+			// Top level, deliberately NOT inside `license`: that payload is null for a staff-only
+			// viewer, who still needs a rail with the right screens on it. Nesting these there would
+			// make "no licensing diagnostics" and "no idea what this site sells" one decision.
+			'entitlements'   => self::entitlements()->toSlugs(),
+			'screens'        => $this->navigation(),
+			'adminUrl'       => admin_url( 'admin.php' ),
 		);
 	}
 
@@ -276,12 +366,61 @@ final class AdminPage {
 	}
 
 	/**
-	 * "Bookings", with a pending-approval count bubble appended in the same markup wp-admin's own
-	 * menu items use (e.g. the Plugins update count) - computed with exactly one COUNT query, and
-	 * only here, so it never runs unless the Bookings submenu is actually being built.
+	 * The site's `start_of_week` option (Settings > General), clamped to a real weekday index
+	 * (0 = Sunday through 6 = Saturday).
+	 *
+	 * The SPA spends this one value on every week boundary it draws - the calendar grid's
+	 * columns, the `{from, to}` window it fetches, the toolbar title, and the date picker's
+	 * month grid - because the admin once shipped two week definitions at the same time (the
+	 * calendar on the date-fns Sunday default, the date picker hardcoding Monday) and a booking
+	 * screen where the picker and the calendar disagree about what week it is misleads the
+	 * operator side by side.
+	 *
+	 * The option is stored as a string and nothing stops a broken import or another plugin
+	 * writing garbage into it, so the value is validated, not cast: `(int) 'garbage'` is 0, which
+	 * would silently turn corruption into "Sunday" - a coin toss, not a fallback. Anything
+	 * non-numeric or out of range falls back to Monday instead, because that is both WordPress's
+	 * own shipped default for this option and what this admin rendered while the value was still
+	 * hardcoded, so a site with an unreadable option keeps the weeks it already had.
 	 */
-	private function bookingsMenuTitle(): string {
-		$title = __( 'Bookings', 'reservant' );
+	private static function startOfWeek(): int {
+		$raw = get_option( 'start_of_week', 1 );
+		$day = is_numeric( $raw ) ? (int) $raw : -1;
+		return ( $day >= 0 && $day <= 6 ) ? $day : 1;
+	}
+
+	/**
+	 * The site's `date_format` or `time_format` option (Settings > General), or WordPress's own
+	 * shipped default for that option when the stored value is blank or not a string at all.
+	 *
+	 * Unlike `startOfWeek()`, the CONTENT is deliberately not validated here: the SPA converts
+	 * these with `convertPhpFormat()` (assets/src/shared), which is total over the PHP `date()`
+	 * alphabet - whatever an owner typed renders degraded at worst, never throws - so a server-side
+	 * allowlist would only second-guess the one component built to absorb bad input. What does get
+	 * refused is the value with nothing in it: a blank format would render every date on the admin
+	 * as empty text, and a "When" column of blanks reads as bookings with no time - missing data,
+	 * not a formatting preference. The fallbacks are the values a site that never touched
+	 * Settings > General renders everywhere else in wp-admin, so a blanked option looks stock
+	 * rather than broken.
+	 */
+	private static function displayFormat( string $option, string $shippedDefault ): string {
+		$raw = get_option( $option );
+		return is_string( $raw ) && '' !== trim( $raw ) ? $raw : $shippedDefault;
+	}
+
+	/**
+	 * The screen's name as the wp-admin MENU shows it. Identical to `screenTitle()` everywhere
+	 * except Bookings, which carries a pending-approval count bubble in the same markup wp-admin
+	 * uses for its own counts (e.g. the Plugins update count).
+	 *
+	 * The COUNT query runs only for that one entry, and only while the menu is being built.
+	 */
+	private function menuTitle( string $screen, Entitlements $entitlements ): string {
+		$title = self::labelFor( $screen, $entitlements );
+		if ( 'bookings' !== $screen ) {
+			return $title;
+		}
+
 		$count = $this->pendingApprovalCount();
 		if ( $count <= 0 ) {
 			return $title;
@@ -291,6 +430,108 @@ final class AdminPage {
 			$title,
 			$count
 		);
+	}
+
+	/**
+	 * The rail the current user is entitled to, in menu order, as the SPA needs it.
+	 *
+	 * Built from `NAV` and filtered by the same capabilities `fullMenu()` passes to
+	 * `add_submenu_page()`, so the rail can never offer a screen wp-admin would refuse to render.
+	 * `pending` rides along on Bookings because the rail draws the same count the menu does.
+	 *
+	 * A staff-only viewer gets their single screen here too, so the SPA has one shape to read
+	 * rather than a special case.
+	 *
+	 * @return list<array{screen:string,slug:string,label:string,url:string,group:string,pending:int}>
+	 */
+	private function navigation(): array {
+		if ( ! current_user_can( 'reservant_manage_bookings' ) ) {
+			if ( ! current_user_can( 'reservant_view_own_calendar' ) ) {
+				return array();
+			}
+			return array(
+				array(
+					'screen'  => 'my-calendar',
+					'slug'    => 'reservant-my-calendar',
+					'label'   => self::screenTitle( 'my-calendar' ),
+					'url'     => admin_url( 'admin.php?page=reservant-my-calendar' ),
+					'group'   => 'today',
+					'pending' => 0,
+				),
+			);
+		}
+
+		$entitlements = self::entitlements();
+
+		$items = array();
+		foreach ( self::NAV as $entry ) {
+			if ( ! current_user_can( $entry['cap'] ) ) {
+				continue;
+			}
+			if ( ! self::entitledToEntry( $entitlements, $entry['owners'] ) ) {
+				continue;
+			}
+			$items[] = array(
+				'screen'  => $entry['screen'],
+				'slug'    => $entry['slug'],
+				'label'   => self::labelFor( $entry['screen'], $entitlements ),
+				'url'     => admin_url( 'admin.php?page=' . $entry['slug'] ),
+				'group'   => $entry['group'],
+				'pending' => 'bookings' === $entry['screen'] ? $this->pendingApprovalCount() : 0,
+			);
+		}
+		return $items;
+	}
+
+	/** What this site may use, asked once per page render and answered from the memoized front door. */
+	private static function entitlements(): Entitlements {
+		return SiteEntitlements::current( new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) );
+	}
+
+	/**
+	 * Whether a `NAV` entry is worth showing, on the packaging axis alone.
+	 *
+	 * An empty owner list is the FLOOR and always passes - Calendar, Bookings and Settings are not
+	 * features and a site that has bought nothing still has bookings to honour. Several owners mean
+	 * ANY of them will do.
+	 *
+	 * @param list<Feature> $owners
+	 */
+	private static function entitledToEntry( Entitlements $entitlements, array $owners ): bool {
+		if ( array() === $owners ) {
+			return true;
+		}
+		foreach ( $owners as $owner ) {
+			if ( $entitlements->allows( $owner ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The catalog is called what this site actually sells; every other screen is called what it is.
+	 *
+	 * LABEL only. The table stays `reservant_services`, the enum stays `ServiceType`, the route stays
+	 * `/admin/services` - an owner selling one kind of thing should not have to read the word for the
+	 * other, but nothing underneath the label changes, and a site that later buys the second module
+	 * finds the same screen renamed rather than a new one appearing.
+	 */
+	private static function labelFor( string $screen, Entitlements $entitlements ): string {
+		if ( 'services' !== $screen ) {
+			return self::screenTitle( $screen );
+		}
+
+		$appointments = $entitlements->allows( Feature::Appointments );
+		$events       = $entitlements->allows( Feature::Events );
+
+		if ( $appointments && ! $events ) {
+			return __( 'Appointments', 'reservant' );
+		}
+		if ( $events && ! $appointments ) {
+			return __( 'Events', 'reservant' );
+		}
+		return self::screenTitle( 'services' );
 	}
 
 	private function pendingApprovalCount(): int {

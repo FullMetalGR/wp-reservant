@@ -24,12 +24,12 @@ use Reservant\Rest\PresentsBookings;
 use Reservant\Rest\Routes;
 
 /**
- * The admin bookings surface (AGENTS.md Task 10): search/detail, the owner's manual booking
+ * The admin bookings surface: search/detail, the owner's manual booking
  * (`POST /admin/bookings`), and the lifecycle transitions - approve/reject/cancel/no_show/complete.
  *
  * Handlers stay thin: sanitize the request, call the use case, present through `PresentsBookings`
- * (which already strips `manage_token`/`manage_token_hash` - AGENTS.md Task 10 explicitly forbids the
- * manual-booking response carrying a manage token, and this trait is how that is guaranteed rather
+ * (which already strips `manage_token`/`manage_token_hash` - the
+ * manual-booking response must never carry a manage token, and this trait is how that is guaranteed rather
  * than merely remembered).
  */
 final class BookingsAdminController {
@@ -62,6 +62,10 @@ final class BookingsAdminController {
 		$status = (string) $request->get_param( 'status' );
 		if ( '' !== $status ) {
 			$filters['status'] = $status;
+		}
+		$type = (string) $request->get_param( 'type' );
+		if ( '' !== $type ) {
+			$filters['type'] = $type;
 		}
 		$resourceId = (int) $request->get_param( 'resource_id' );
 		if ( $resourceId > 0 ) {
@@ -96,7 +100,7 @@ final class BookingsAdminController {
 	/**
 	 * GET /admin/bookings/{uuid} - the same joined shape as the list, plus the audit trail.
 	 *
-	 * Manage-gated (AGENTS.md Task 10 fix round 1: this route is only reachable with
+	 * Manage-gated: this route is only reachable with
 	 * `reservant_manage_bookings`, so `presentForCaller()`'s contact-stripping branch never fires
 	 * here - kept for defense in depth, not because a staff-only caller can reach this handler.
 	 */
@@ -118,13 +122,13 @@ final class BookingsAdminController {
 	}
 
 	/**
-	 * POST /admin/bookings - the owner booking a slot by hand (AGENTS.md Task 6/10): `HoldRequest::$admin`
+	 * POST /admin/bookings - the owner booking a slot by hand: `HoldRequest::$admin`
 	 * lands it straight on `confirmed`, and the response is presented through the same trait every
 	 * other booking response goes through, so `manage_token` never leaves this endpoint.
 	 *
 	 * `HoldBooking` itself always records its own system-tagged audit row (actor `admin`, action
 	 * `admin_create`); this handler adds a SECOND row, `admin_create_by`, naming the real WP user
-	 * who did it - a distinct action name on purpose (AGENTS.md Task 10 fix round 1: reusing
+	 * who did it - a distinct action name on purpose (reusing
 	 * `admin_create` for both rows made "who created this" ambiguous in the audit trail), so the
 	 * detail view can show both "this was an admin-mode booking" and "created by X".
 	 *
@@ -161,10 +165,10 @@ final class BookingsAdminController {
 	 * POST /admin/bookings/{uuid}/approve.
 	 *
 	 * A staff member (`reservant_approve_bookings` without `reservant_manage_bookings`) may only
-	 * approve a booking assigned to their own resource (AGENTS.md section 10: "Approval decisions are
+	 * approve a booking assigned to their own resource (approval decisions are
 	 * made by admins or by the staff member assigned to the booking"). Reachable with only
 	 * `reservant_approve_bookings` - `presentForCaller()` strips the customer's contact details for
-	 * exactly that caller (AGENTS.md Task 10 fix round 1: contact details require
+	 * exactly that caller (contact details require
 	 * `reservant_manage_bookings`).
 	 */
 	public function approve( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
@@ -230,7 +234,7 @@ final class BookingsAdminController {
 	 * shared with the guest-facing `DELETE /holds`/`POST /bookings/{uuid}/cancel` paths, where that
 	 * is correct); an admin force-cancel through THIS route adds a second row, `admin_cancel`, naming
 	 * the real WP user, so a manager's cancellation is never misattributed to the customer in the
-	 * audit trail (AGENTS.md Task 10 fix round 1).
+	 * audit trail.
 	 *
 	 * Like `create()`'s second row, it is written after the use case's transaction has committed and so
 	 * goes through `AuditLog::recordAfterCommit()`: a refusal here would tell a manager their override
@@ -293,7 +297,7 @@ final class BookingsAdminController {
 	}
 
 	/**
-	 * `presentBooking()` plus one more rule (AGENTS.md Task 10 fix round 1, spec: "contact details
+	 * `presentBooking()` plus one more rule ("contact details
 	 * require `reservant_manage_bookings`"): a caller who reached this controller on
 	 * `reservant_approve_bookings`/`reservant_view_own_calendar` alone - never `reservant_manage_bookings`
 	 * - must not receive the customer's email or phone, on ANY admin response, not only the calendar.
@@ -447,7 +451,7 @@ final class BookingsAdminController {
 		}
 	}
 
-	/** The request's single "now" (AGENTS.md section 7). */
+	/** The request's single "now". */
 	private function now(): \DateTimeImmutable {
 		$this->now ??= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
 		return $this->now;

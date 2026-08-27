@@ -13,7 +13,7 @@ use Reservant\Rest\Errors;
 use Reservant\Rest\Input;
 
 /**
- * GET /admin/availability (AGENTS.md Task 10): the same request shape as the public endpoint, but
+ * GET /admin/availability: the same request shape as the public endpoint, but
  * always in admin mode - `AvailabilityQuery::appointmentStarts()` is called with `$ignoreWindow =
  * true`, exactly the flag `HoldRequest::$admin` sets for `HoldBooking`. Every start this endpoint
  * offers is therefore a start `POST /admin/bookings` accepts, and every start it withholds
@@ -177,7 +177,7 @@ final class AvailabilityAdminController {
 		return max( 1, (int) apply_filters( 'reservant/granularity_min', 5 ) );
 	}
 
-	/** The request's single "now" (AGENTS.md section 7): materialized once, reused by every read. */
+	/** The request's single "now": materialized once, reused by every read. */
 	private function now(): \DateTimeImmutable {
 		$this->now ??= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
 		return $this->now;

@@ -18,7 +18,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The no-login signed approve/reject link (Task 7; AGENTS.md "Approval holds"). Drives
+ * The no-login signed approve/reject link for approval holds. Drives
  * `ApprovalActionEndpoint::handle()` directly with crafted `$_GET`/`$_POST`/`$_SERVER`
  * superglobals - exactly the way `admin-post.php` would call it, minus the HTTP layer.
  */

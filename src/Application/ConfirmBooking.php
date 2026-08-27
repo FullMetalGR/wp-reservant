@@ -10,7 +10,7 @@ use Reservant\Infrastructure\Db\AuditLog;
 use Reservant\Infrastructure\Db\BookingRepository;
 
 /**
- * The confirmation path (AGENTS.md section 2.3). Free / pay-on-site callers use it as-is; the
+ * The confirmation path. Free / pay-on-site callers use it as-is; the
  * WooCommerce bridge lands a PAID order on it too, asserting `$paymentSettled` - see that
  * parameter's docblock for why the two callers get different guards through one door rather than
  * two doors.
@@ -75,8 +75,8 @@ final class ConfirmBooking {
 	 *                                 per-call fact.
 	 *
 	 *                                 What it deliberately does NOT widen: the hold-TTL guard. The
-	 *                                 TTL is the authority, not the payment link (AGENTS.md section
-	 *                                 6) - money arriving for a lapsed hold is refused `hold_expired`
+	 *                                 TTL is the authority, not the payment link -
+	 *                                 money arriving for a lapsed hold is refused `hold_expired`
 	 *                                 here and surfaced by the observer, never silently seated over
 	 *                                 whoever holds the slot now.
 	 * @return array<string, mixed>
@@ -91,9 +91,9 @@ final class ConfirmBooking {
 		// checkout hold: awaiting_approval needs a human (ApproveBooking) and awaiting_payment
 		// needs the money - neither may shortcut to confirmed through a route any token holder can
 		// call. A settled payment IS the money, so the bridge additionally ends awaiting_payment:
-		// that is the `paid -> confirmed` edge of both payment flows in section 2.3. The lockless
+		// that is the `paid -> confirmed` edge of both payment flows. The lockless
 		// one-guarded-UPDATE argument in the class docblock carries over unchanged - a live
-		// awaiting_payment hold is already blocking (section 2.1), so confirming it consumes no
+		// awaiting_payment hold is already blocking, so confirming it consumes no
 		// capacity that was not already consumed, exactly as with pending.
 		$accepted = $paymentSettled
 			? array( BookingStatus::Pending, BookingStatus::AwaitingPayment )
@@ -101,7 +101,7 @@ final class ConfirmBooking {
 		if ( ! in_array( $from, $accepted, true ) ) {
 			throw new \RuntimeException( BookingStatus::AwaitingApproval === $from ? 'approval_required' : 'not_confirmable' );
 		}
-		// `isAvailable()` FIRST, and it is the degrade-to-onsite rule of AGENTS.md section 6 rather
+		// `isAvailable()` FIRST, and it is the degrade-to-onsite rule rather
 		// than an optimisation: with no payment provider - WooCommerce never installed, or
 		// deactivated yesterday - refusing here would strand every `online` booking on a site where
 		// no order could ever be created to satisfy the refusal. The owner is told once by
@@ -111,7 +111,7 @@ final class ConfirmBooking {
 		if ( ! $paymentSettled && self::requiresOnlinePayment( $booking ) ) {
 			throw new \RuntimeException( 'online_payment_required' );
 		}
-		// The hold TTL is the authority: a checkout that outlives it loses the slot (section 6).
+		// The hold TTL is the authority: a checkout that outlives it loses the slot.
 		if ( null !== $booking['hold_expires_at'] && (string) $booking['hold_expires_at'] <= $nowUtc->format( 'Y-m-d H:i:s' ) ) {
 			throw new \RuntimeException( 'hold_expired' );
 		}
@@ -146,7 +146,7 @@ final class ConfirmBooking {
 	 * One implementation, two readers, so the refusal and the surface that must ROUTE a guest around
 	 * it cannot drift: `Rest\HoldsController` emits a checkout link on exactly the holds this answers
 	 * true for, which is precisely the set that would otherwise meet a 402 with nowhere to go. Three
-	 * clauses, each already load-bearing above - the `online` mode, the section 6 degrade when no
+	 * clauses, each already load-bearing above - the `online` mode, the degrade when no
 	 * provider can take money (an `online` service then behaves as `onsite`), and the site's
 	 * `reservant/allow_direct_confirm` escape hatch, which says this booking confirms without paying
 	 * and must therefore not be sent to a checkout either.

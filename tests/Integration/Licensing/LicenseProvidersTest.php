@@ -4,10 +4,15 @@ declare( strict_types=1 );
 namespace Reservant\Tests\Integration\Licensing;
 
 use Reservant\Infrastructure\Scheduler\Jobs;
+use Reservant\Licensing\Entitlements;
+use Reservant\Licensing\Feature;
+use Reservant\Licensing\EntitlementResolver;
 use Reservant\Licensing\LicenseManager;
 use Reservant\Licensing\LicenseState;
 use Reservant\Licensing\LocalKeyLicense;
+use Reservant\Licensing\LocalPlanResolver;
 use Reservant\Licensing\Providers;
+use Reservant\Licensing\SiteEntitlements;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
@@ -95,5 +100,79 @@ final class LicenseProvidersTest extends ReservantTestCase {
 		Jobs::licenseRecheck();
 
 		self::assertSame( LicenseState::Active, Providers::get()->status( $now )->state );
+	}
+
+	/**
+	 * The entitlement set every caller reads is filtered ONCE, where the status is produced, rather
+	 * than at each of the places that consume it. `AdminPage::navigation()`, REST route
+	 * registration and the admin guards all hold a `LicenseStatus` already; asking each of them to
+	 * remember a filter is asking for the one that forgets.
+	 */
+	public function test_a_site_can_narrow_its_own_entitlements_through_the_filter(): void {
+		$now = new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+		$this->licenseThisSite();
+		Providers::reset();
+		SiteEntitlements::reset();
+
+		add_filter(
+			'reservant/entitlements',
+			static fn (): Entitlements => Entitlements::fromSlugs( array( 'events' ) ),
+			10,
+			2
+		);
+
+		$entitlements = SiteEntitlements::current( $now );
+
+		self::assertTrue( $entitlements->allows( Feature::Events ) );
+		self::assertFalse( $entitlements->allows( Feature::Appointments ), 'the filter runs last and wins' );
+	}
+
+	/**
+	 * The plan catalogue arrives through a seam of its own, and it is a SECOND seam on purpose.
+	 *
+	 * A vendor's "is this key genuine" service and its "what does this plan include" table are not
+	 * always the same system, and a validator that answers both still leaves this plugin needing the
+	 * mapping written down somewhere it can be replaced. Folding the resolver into `LicenseManager`
+	 * would make swapping the catalogue mean reimplementing the state machine.
+	 */
+	public function test_the_default_resolver_is_the_local_stub(): void {
+		self::assertInstanceOf( LocalPlanResolver::class, Providers::resolver() );
+	}
+
+	public function test_a_site_can_swap_in_its_own_resolver(): void {
+		$mine = new SpyEntitlementResolver();
+		add_filter( 'reservant/entitlement_resolver', static fn (): EntitlementResolver => $mine, 10, 1 );
+
+		self::assertSame( $mine, Providers::resolver() );
+	}
+
+	/** The same third-party guard the manager filter gets, for the same reason. */
+	public function test_a_resolver_filter_returning_something_else_is_ignored_rather_than_fatal(): void {
+		add_filter( 'reservant/entitlement_resolver', static fn (): string => 'not a resolver', 10, 1 );
+
+		self::assertInstanceOf( LocalPlanResolver::class, Providers::resolver() );
+	}
+
+	/** One `reset()` clears both memos - a test that swaps a manager usually swaps the plans too. */
+	public function test_resolver_resolution_is_memoized_until_it_is_reset(): void {
+		$first = Providers::resolver();
+		self::assertSame( $first, Providers::resolver() );
+
+		Providers::reset();
+		add_filter( 'reservant/entitlement_resolver', static fn (): EntitlementResolver => new SpyEntitlementResolver(), 10, 1 );
+
+		self::assertInstanceOf( SpyEntitlementResolver::class, Providers::resolver() );
+	}
+
+	/** Third-party code again, and the same guard: junk is ignored, never fatal. */
+	public function test_an_entitlements_filter_returning_junk_is_ignored(): void {
+		$now = new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+		$this->licenseThisSite();
+		Providers::reset();
+		SiteEntitlements::reset();
+
+		add_filter( 'reservant/entitlements', static fn (): string => 'not an entitlement set', 10, 2 );
+
+		self::assertTrue( SiteEntitlements::current( $now )->allows( Feature::Appointments ) );
 	}
 }

@@ -4,6 +4,8 @@ declare( strict_types=1 );
 namespace Reservant\Tests\Unit\Licensing;
 
 use PHPUnit\Framework\TestCase;
+use Reservant\Licensing\Entitlements;
+use Reservant\Licensing\Feature;
 use Reservant\Licensing\LicenseRecord;
 use Reservant\Licensing\LicenseState;
 
@@ -18,6 +20,9 @@ use Reservant\Licensing\LicenseState;
  */
 final class LicenseRecordTest extends TestCase {
 
+	/** Whatever the validator called this licence; these cases are about the clock, not the plan. */
+	private const PLAN = 'appointments,events,staff,seat-maps';
+
 	private const HOME = 'example.com';
 
 	private function utc( string $iso ): \DateTimeImmutable {
@@ -25,7 +30,7 @@ final class LicenseRecordTest extends TestCase {
 	}
 
 	private function activeRecord(): LicenseRecord {
-		return LicenseRecord::activated( 'RSVT-AAAA-BBBB-WXYZ', self::HOME, $this->utc( '2026-01-01 09:00:00' ) );
+		return LicenseRecord::activated( 'RSVT-AAAA-BBBB-WXYZ', self::HOME, $this->utc( '2026-01-01 09:00:00' ), Entitlements::all() );
 	}
 
 	public function test_no_key_at_all_is_inactive_not_invalid(): void {
@@ -58,7 +63,7 @@ final class LicenseRecordTest extends TestCase {
 
 	/** "The last four" of a four-character key is the whole key, so a short key is masked entirely. */
 	public function test_a_key_too_short_to_mask_partially_is_masked_completely(): void {
-		$status = LicenseRecord::activated( 'ABCD', self::HOME, $this->utc( '2026-01-01 09:00:00' ) )
+		$status = LicenseRecord::activated( 'ABCD', self::HOME, $this->utc( '2026-01-01 09:00:00' ), Entitlements::all() )
 			->statusAt( $this->utc( '2026-01-01 09:00:00' ), self::HOME );
 
 		self::assertSame( '********', $status->maskedKey );
@@ -123,7 +128,7 @@ final class LicenseRecordTest extends TestCase {
 	public function test_a_later_success_clears_the_grace_clock_entirely(): void {
 		$record = $this->activeRecord()
 			->withFailedCheck( $this->utc( '2026-02-01 03:00:00' ) )
-			->withSuccessfulCheck( $this->utc( '2026-02-03 03:00:00' ) );
+			->withSuccessfulCheck( $this->utc( '2026-02-03 03:00:00' ), Entitlements::all(), self::PLAN );
 
 		$status = $record->statusAt( $this->utc( '2026-02-03 03:00:00' ), self::HOME );
 		self::assertSame( LicenseState::Active, $status->state );
@@ -147,7 +152,7 @@ final class LicenseRecordTest extends TestCase {
 	/** A key that has become good again recovers on its own, without the owner re-pasting it. */
 	public function test_a_rejection_is_cleared_by_a_later_success(): void {
 		$record = LicenseRecord::rejected( 'LATE-PAID-KEY0-9999', self::HOME )
-			->withSuccessfulCheck( $this->utc( '2026-02-03 03:00:00' ) );
+			->withSuccessfulCheck( $this->utc( '2026-02-03 03:00:00' ), Entitlements::all(), self::PLAN );
 
 		self::assertSame( LicenseState::Active, $record->statusAt( $this->utc( '2026-02-03 03:00:00' ), self::HOME )->state );
 	}
@@ -258,5 +263,65 @@ final class LicenseRecordTest extends TestCase {
 
 	public function test_the_grace_window_is_the_documented_fourteen_days(): void {
 		self::assertSame( 14, LicenseRecord::GRACE_DAYS );
+	}
+
+	/**
+	 * The set has to be a stored fact on the row, not something looked up: `statusAt()` builds a
+	 * status in all five branches while reading no options and touching no network, and that purity
+	 * is exactly the promise REST route registration needs on every single request.
+	 */
+	public function test_an_active_record_hands_back_the_entitlements_it_was_activated_with(): void {
+		$record = LicenseRecord::activated(
+			'RSVT-AAAA-BBBB-WXYZ',
+			self::HOME,
+			$this->utc( '2026-01-01 09:00:00' ),
+			Entitlements::fromSlugs( array( 'events' ) )
+		);
+
+		$status = $record->statusAt( $this->utc( '2026-01-02 09:00:00' ), self::HOME );
+
+		$this->assertSame( LicenseState::Active, $status->state );
+		$this->assertTrue( $status->entitlements->allows( Feature::Events ) );
+		$this->assertFalse( $status->entitlements->allows( Feature::Appointments ) );
+	}
+
+	/**
+	 * The row still stores the slugs - nothing is erased when a licence lapses - and the answer is
+	 * still nothing. Storage and permission are different questions, and this is the one place the
+	 * second is decided.
+	 */
+	public function test_a_lapsed_licence_is_entitled_to_nothing_whatever_the_row_still_stores(): void {
+		$activated = LicenseRecord::activated( 'RSVT-AAAA-BBBB-WXYZ', self::HOME, $this->utc( '2026-01-01 09:00:00' ), Entitlements::all() );
+
+		$mismatch = $activated->statusAt( $this->utc( '2026-01-02 09:00:00' ), 'someone-elses-site.test' );
+		$this->assertSame( LicenseState::DomainMismatch, $mismatch->state );
+		$this->assertSame( array(), $mismatch->entitlements->toSlugs() );
+
+		$rejected = LicenseRecord::rejected( 'RSVT-AAAA-BBBB-WXYZ', self::HOME )
+			->statusAt( $this->utc( '2026-01-02 09:00:00' ), self::HOME );
+		$this->assertSame( LicenseState::Invalid, $rejected->state );
+		$this->assertSame( array(), $rejected->entitlements->toSlugs() );
+
+		$expired = $activated->withFailedCheck( $this->utc( '2026-01-02 09:00:00' ) )
+			->statusAt( $this->utc( '2026-03-01 09:00:00' ), self::HOME );
+		$this->assertSame( LicenseState::Invalid, $expired->state, 'grace should be long over by March' );
+		$this->assertSame( array(), $expired->entitlements->toSlugs() );
+
+		$inactive = LicenseRecord::none()->statusAt( $this->utc( '2026-01-02 09:00:00' ), self::HOME );
+		$this->assertSame( array(), $inactive->entitlements->toSlugs() );
+	}
+
+	/**
+	 * Grace deliberately does NOT lock, and this is the case that says why out loud: the window
+	 * exists because a failing re-check cannot be told apart from somebody else's DNS outage, so
+	 * stripping a paying customer's menus over one is the exact failure it was built to prevent.
+	 */
+	public function test_grace_keeps_the_features_the_site_was_paying_for(): void {
+		$status = LicenseRecord::activated( 'RSVT-AAAA-BBBB-WXYZ', self::HOME, $this->utc( '2026-01-01 09:00:00' ), Entitlements::fromSlugs( array( 'events', 'seat-maps' ) ) )
+			->withFailedCheck( $this->utc( '2026-01-02 09:00:00' ) )
+			->statusAt( $this->utc( '2026-01-05 09:00:00' ), self::HOME );
+
+		$this->assertSame( LicenseState::Grace, $status->state );
+		$this->assertSame( array( 'events', 'seat-maps' ), $status->entitlements->toSlugs() );
 	}
 }

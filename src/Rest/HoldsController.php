@@ -15,9 +15,11 @@ use Reservant\Application\Payment;
 use Reservant\Application\SlotConflict;
 use Reservant\Domain\Enum\BookingStatus;
 use Reservant\Infrastructure\Db\BookingRepository;
+use Reservant\Licensing\Feature;
+use Reservant\Licensing\SiteEntitlements;
 
 /**
- * `POST /holds` - the only authority on capacity (AGENTS.md section 2.2), and `DELETE /holds/{uuid}`,
+ * `POST /holds` - the only authority on capacity, and `DELETE /holds/{uuid}`,
  * which gives the slot straight back.
  *
  * Everything the client believed is discarded here: this controller's whole job is to turn an
@@ -62,6 +64,17 @@ final class HoldsController {
 			$holdRequest = $this->parse( $request );
 		} catch ( \InvalidArgumentException $exception ) {
 			return Errors::badRequest( $exception->getMessage() );
+		}
+
+		// The catalog is the public gate, but a hand-written request never saw the
+		// catalog. The request's own SHAPE names the type - exactly one of `appointment` or `event`
+		// is set, enforced by `HoldRequest`'s constructor - so this needs no lookup and cannot
+		// disagree with what the engine is about to do with it.
+		//
+		// `not_found` rather than `feature_required`, like every refusal on this side of the plugin:
+		// the caller is a customer, and what this site pays for is not their business.
+		if ( ! self::entitledTo( $holdRequest ) ) {
+			return Errors::notFound();
 		}
 
 		try {
@@ -136,7 +149,7 @@ final class HoldsController {
 	 *
 	 * THIS RESPONSE IS THE ONLY PLACE THE LINK CAN BE BUILT. The URL carries the guest's manage
 	 * token, and the plaintext secret exists for exactly as long as `HoldBooking::execute()` is on
-	 * the stack (AGENTS.md section 5 - only the SHA-256 hash is stored, and `BookingPayload` names
+	 * the stack (only the SHA-256 hash is stored, and `BookingPayload` names
 	 * neither). A later read of the booking could not reconstruct it, and no email covers the gap
 	 * either: `Notifications\BookingEmails` deliberately stays silent on a `checkout` hold, because
 	 * that would mail every abandoned checkout and arrive before the confirmation it precedes. So
@@ -146,7 +159,7 @@ final class HoldsController {
 	 * Two questions, each answered by whoever owns it, and neither restated here. `ConfirmBooking`
 	 * says whether this booking MUST be paid online - so the link appears exactly where a confirm
 	 * would answer 402, and nowhere else: not on a free or onsite booking, not on a site whose
-	 * `online` services degraded to onsite with no provider (section 6), not where the owner's
+	 * `online` services degraded to onsite with no provider, not where the owner's
 	 * `reservant/allow_direct_confirm` hatch is open. The provider says WHERE - and answers null for
 	 * a booking with no business in a checkout yet, which is what keeps an `awaiting_approval` hold
 	 * (whose order is created at approval time, one order per booking) from being offered one.
@@ -290,7 +303,14 @@ final class HoldsController {
 		return '' === $ip ? 'unknown' : $ip;
 	}
 
-	/** The request's single "now" (AGENTS.md section 7). */
+	/** Whether this site may sell the kind of booking this request is asking for. */
+	private static function entitledTo( HoldRequest $request ): bool {
+		$feature = null === $request->appointment ? Feature::Events : Feature::Appointments;
+		return SiteEntitlements::current( new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) )
+			->allows( $feature );
+	}
+
+	/** The request's single "now". */
 	private function now(): \DateTimeImmutable {
 		$this->now ??= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
 		return $this->now;

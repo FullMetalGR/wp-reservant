@@ -56,6 +56,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 4500,
 		currency: 'EUR',
 		requires_approval: false,
+		seat_mapped: false,
 		resources: [ { id: 7, name: 'Alex' } ],
 	},
 	{
@@ -67,6 +68,7 @@ const SERVICES: PublicService[] = [
 		price_minor: 5000,
 		currency: 'JPY',
 		requires_approval: true,
+		seat_mapped: false,
 		resources: [],
 	},
 ];
@@ -142,6 +144,7 @@ describe( 'ServicePicker', () => {
 				price_minor: 1500,
 				currency: '',
 				requires_approval: false,
+				seat_mapped: false,
 				resources: [],
 			},
 		] );
@@ -196,6 +199,21 @@ describe( 'ServicePicker', () => {
 			'aria-pressed',
 			'false'
 		);
+	} );
+
+	it( 'says so when the catalog is empty - never a blank panel', async () => {
+		// An empty catalog is a real answer: a site whose licence entitles it to nothing, or an
+		// owner who deactivated every service, sends []. Rendering that straight into a <ul>
+		// shows a blank widget with no explanation. The sibling pickers already have the
+		// sentence for this case (SlotGrid, OccurrencePicker); this pins the same for services.
+		mockServices( [] );
+		renderPicker( null );
+
+		// findByText, not findByRole: the loading indicator is role="status" too and would
+		// win the race while the fetch is still settling.
+		const empty = await screen.findByText( 'There is nothing available to book right now.' );
+		expect( empty ).toHaveAttribute( 'role', 'status' );
+		expect( document.querySelector( 'ul.reservant-service-picker' ) ).not.toBeInTheDocument();
 	} );
 
 	it( 'reports a first-load failure destructively - there is nothing better to show', async () => {

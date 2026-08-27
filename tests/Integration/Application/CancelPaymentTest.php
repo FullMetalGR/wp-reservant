@@ -21,7 +21,7 @@ use Reservant\Tests\Integration\Payment\FakePaymentProvider;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The cancel -> flag half of the bridge: AGENTS.md section 1 promises that refunds are "flagged,
+ * The cancel -> flag half of the bridge: refunds are "flagged,
  * never automatic", and this is the test that the flag actually happens. Driven through
  * `CancelBooking` with a fake provider - the fast layer of P7's two-part strategy, the same one
  * `ApprovePaymentTest` uses; what a REAL WooCommerce order note looks like is
@@ -94,7 +94,7 @@ final class CancelPaymentTest extends ReservantTestCase {
 
 	/**
 	 * The money question is the owner's, so the note may state the fact and must not make the
-	 * promise (AGENTS.md section 6: the plugin never issues a refund by itself in v1).
+	 * promise (the plugin never issues a refund by itself in v1).
 	 */
 	public function test_the_note_reports_the_release_without_promising_a_refund(): void {
 		global $wpdb;

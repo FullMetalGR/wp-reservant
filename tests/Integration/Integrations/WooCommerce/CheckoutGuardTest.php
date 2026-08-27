@@ -21,7 +21,7 @@ use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
  * The checkout guard against REAL WooCommerce - the "fail loudly rather than silently overbook"
- * half of AGENTS.md section 6. The headline claim is the money one: the pay-for-order link
+ * half of the bridge. The headline claim is the money one: the pay-for-order link
  * `ApproveBooking` emails goes through `WC_Form_Handler::pay_action()`, and a lapsed hold must stop
  * the GATEWAY from ever being reached - `RecordingGateway` below counts its `process_payment()`
  * calls, so "the guest cannot be charged for a slot they no longer hold" is asserted as a zero, on

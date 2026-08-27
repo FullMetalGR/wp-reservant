@@ -7,7 +7,7 @@ use Reservant\Licensing\LicenseState;
 use Reservant\Licensing\Providers;
 
 /**
- * Capability gates for every `reservant/v1/admin/*` route (AGENTS.md section 7): every check goes
+ * Capability gates for every `reservant/v1/admin/*` route: every check goes
  * through one of the four Reservant capabilities - never `manage_options`.
  *
  * An unauthenticated caller gets 401 - there is no session to be short of a capability - while a
@@ -15,8 +15,8 @@ use Reservant\Licensing\Providers;
  * client tell "log in" and "you can't do that" apart, the same way a browser's own auth flows do.
  *
  * **One gate here asks a second question.** `configureSite()` is `manageSettings()` plus an active
- * license, and it is the ONLY place licensing is enforced in this plugin (AGENTS.md section 5,
- * "License enforcement"). Everything else - every read, every public route, the whole booking
+ * license, and it is the ONLY place licensing is enforced in this plugin.
+ * Everything else - every read, every public route, the whole booking
  * lifecycle - is deliberately outside it. See `configureSite()` for the policy and why it stops
  * exactly where it does.
  */
@@ -161,8 +161,7 @@ final class AdminGuard {
 	 * `LicenseState`'s own docblock makes the point: `Invalid` means get a good key, `DomainMismatch`
 	 * means activate on THIS site, `Inactive` means enter one. Collapsing the three into "unlicensed"
 	 * would leave an owner re-pasting a key that was never going to work. Every arm names where to go,
-	 * and each is one whole translated sentence - never a concatenation of fragments (AGENTS.md
-	 * section 7, i18n).
+	 * and each is one whole translated sentence - never a concatenation of fragments.
 	 *
 	 * The machine-readable `message` is `license_required` on every arm - a client switches on that,
 	 * and `data.state` tells it which of the three situations it is looking at, exactly as
@@ -201,7 +200,7 @@ final class AdminGuard {
 
 	/**
 	 * Shared with controllers that refuse past the capability gate itself - e.g. a staff member's
-	 * own-resource-only scope on approve/reject (AGENTS.md Task 10). Same 403 shape as the gate's own.
+	 * own-resource-only scope on approve/reject. Same 403 shape as the gate's own.
 	 */
 	public static function forbiddenError(): \WP_Error {
 		return self::forbidden();

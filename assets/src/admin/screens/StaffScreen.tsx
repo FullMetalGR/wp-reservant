@@ -1,515 +1,141 @@
 import { useState } from '@wordpress/element';
-import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, ComboboxControl, Notice, SelectControl, Spinner, TextControl } from '@wordpress/components';
-import {
-	useAddException,
-	useExceptions,
-	useRemoveException,
-	useResources,
-	useSaveResource,
-	useServices,
-	useWpUser,
-	useWpUsers,
-	type ExceptionInput,
-} from '../api/queries';
-import type { AvailabilityExceptionListItem, Resource, Service } from '../api/types';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import { Button, CheckboxControl } from '../components/ui';
+import { DetailStates, ListContent, ListStatus, resolveListDetail } from '../components/listDetail';
+import { useResources } from '../api/queries';
+import type { Resource } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
-import { useToasts } from '../components/Toasts';
-import { errorMessage } from '../../shared';
-
-/** ISO-8601: 1 = Monday .. 7 = Sunday (`AvailabilityRule`'s own convention). */
-const WEEKDAYS: { value: number; label: string }[] = [
-	{ value: 1, label: __( 'Monday', 'reservant' ) },
-	{ value: 2, label: __( 'Tuesday', 'reservant' ) },
-	{ value: 3, label: __( 'Wednesday', 'reservant' ) },
-	{ value: 4, label: __( 'Thursday', 'reservant' ) },
-	{ value: 5, label: __( 'Friday', 'reservant' ) },
-	{ value: 6, label: __( 'Saturday', 'reservant' ) },
-	{ value: 7, label: __( 'Sunday', 'reservant' ) },
-];
-
-/** A weekly rule with a stable client-only key (`RuleInput` itself carries none) so add/remove never re-keys an unrelated row. */
-interface RuleRow {
-	key: string;
-	weekday: number;
-	start_time: string;
-	end_time: string;
-}
-
-let nextRuleKey = 0;
-function newRuleKey(): string {
-	nextRuleKey += 1;
-	return `rule-${ nextRuleKey }`;
-}
-
-function rulesFromResource( resource: Resource | null ): RuleRow[] {
-	if ( null === resource ) {
-		return [];
-	}
-	return resource.rules.map( ( rule ) => ( { key: newRuleKey(), weekday: rule.weekday, start_time: rule.start_time, end_time: rule.end_time } ) );
-}
-
-interface WeeklyRulesEditorProps {
-	rules: RuleRow[];
-	onAdd: ( weekday: number ) => void;
-	onRemove: ( key: string ) => void;
-	onChange: ( key: string, patch: Partial< Pick< RuleRow, 'start_time' | 'end_time' > > ) => void;
-}
-
-/** 7 rows (one per weekday), each listing its own windows with an "Add window" button - Task 16 brief. */
-function WeeklyRulesEditor( { rules, onAdd, onRemove, onChange }: WeeklyRulesEditorProps ) {
-	return (
-		<div className="reservant-staff-screen__rules">
-			{ WEEKDAYS.map( ( day ) => (
-				<div className="reservant-staff-screen__rules-day" key={ day.value }>
-					<strong>{ day.label }</strong>
-					{ rules
-						.filter( ( rule ) => rule.weekday === day.value )
-						.map( ( rule ) => (
-							<div className="reservant-staff-screen__rules-window" key={ rule.key }>
-								<TextControl
-									__next40pxDefaultSize
-									__nextHasNoMarginBottom
-									type="time"
-									label={ __( 'Start', 'reservant' ) }
-									value={ rule.start_time }
-									onChange={ ( value ) => onChange( rule.key, { start_time: value } ) }
-								/>
-								<TextControl
-									__next40pxDefaultSize
-									__nextHasNoMarginBottom
-									type="time"
-									label={ __( 'End', 'reservant' ) }
-									value={ rule.end_time }
-									onChange={ ( value ) => onChange( rule.key, { end_time: value } ) }
-								/>
-								<Button variant="tertiary" onClick={ () => onRemove( rule.key ) }>
-									{ __( 'Remove', 'reservant' ) }
-								</Button>
-							</div>
-						) ) }
-					<Button variant="secondary" onClick={ () => onAdd( day.value ) }>
-						{ __( 'Add window', 'reservant' ) }
-					</Button>
-				</div>
-			) ) }
-		</div>
-	);
-}
-
-interface ServicesChecklistProps {
-	services: Service[];
-	selectedIds: number[];
-	onToggle: ( serviceId: number, checked: boolean ) => void;
-}
-
-/**
- * Inactive services are listed here too, marked as such, rather than hidden: `service_ids` is
- * replace-all-per-save, so a link to a service that happens to be deactivated is still a link the
- * admin must be able to SEE before deciding whether to keep or drop it.
- */
-function serviceChecklistLabel( service: Service ): string {
-	return 'inactive' === service.status
-		? sprintf(
-				/* translators: %s: service name. */
-				__( '%s (inactive)', 'reservant' ),
-				service.name
-		  )
-		: service.name;
-}
-
-function ServicesChecklist( { services, selectedIds, onToggle }: ServicesChecklistProps ) {
-	return (
-		<div className="reservant-staff-screen__services">
-			{ services.map( ( service ) => (
-				<CheckboxControl
-					__nextHasNoMarginBottom
-					key={ service.id }
-					label={ serviceChecklistLabel( service ) }
-					checked={ selectedIds.includes( service.id ) }
-					onChange={ ( checked ) => onToggle( service.id, checked ) }
-				/>
-			) ) }
-		</div>
-	);
-}
-
-/** The core `/wp/v2/users?search=` combobox linking a resource to a real WP account (Task 16 brief). */
-function WpUserLinkControl( { wpUserId, onChange }: { wpUserId: number | null; onChange: ( id: number | null ) => void } ) {
-	const [ search, setSearch ] = useState( '' );
-	const searchResults = useWpUsers( search );
-	const linkedUser = useWpUser( wpUserId );
-
-	const options = new Map< string, string >();
-	if ( null !== wpUserId && undefined !== linkedUser.data ) {
-		options.set( String( wpUserId ), linkedUser.data.name );
-	}
-	for ( const user of searchResults.data ?? [] ) {
-		options.set( String( user.id ), user.name );
-	}
-
-	return (
-		<ComboboxControl
-			__next40pxDefaultSize
-			__nextHasNoMarginBottom
-			label={ __( 'Linked WP user', 'reservant' ) }
-			value={ null === wpUserId ? null : String( wpUserId ) }
-			options={ Array.from( options.entries() ).map( ( [ value, label ] ) => ( { value, label } ) ) }
-			onFilterValueChange={ setSearch }
-			onChange={ ( value ) => onChange( null === value || '' === value ? null : Number( value ) ) }
-		/>
-	);
-}
-
-interface ExceptionsListProps {
-	title: string;
-	exceptions: AvailabilityExceptionListItem[];
-	onDelete: ( exception: AvailabilityExceptionListItem ) => void;
-	isBusy: boolean;
-	isLoading: boolean;
-}
-
-/** Backed by `useExceptions()` (`GET /admin/exceptions`, Task 16b) - a null `start_time` marks an all-day closure, matching `AvailabilityExceptionListItem`'s shape. */
-function ExceptionsList( { title, exceptions, onDelete, isBusy, isLoading }: ExceptionsListProps ) {
-	return (
-		<div className="reservant-staff-screen__exceptions">
-			<h4>{ title }</h4>
-			{ isLoading && <Spinner /> }
-			{ ! isLoading && 0 === exceptions.length && <p>{ __( 'No dates on record.', 'reservant' ) }</p> }
-			<ul>
-				{ exceptions.map( ( exception ) => (
-					<li key={ exception.id }>
-						{ null === exception.start_time
-							? exception.date
-							: `${ exception.date } (${ exception.start_time }-${ exception.end_time ?? '' })` }
-						<Button variant="tertiary" isBusy={ isBusy } onClick={ () => onDelete( exception ) }>
-							{ __( 'Delete', 'reservant' ) }
-						</Button>
-					</li>
-				) ) }
-			</ul>
-		</div>
-	);
-}
-
-interface BlackoutFormState {
-	date: string;
-	closedAllDay: boolean;
-	startTime: string;
-	endTime: string;
-	reason: string;
-}
-
-function blankBlackoutForm(): BlackoutFormState {
-	return { date: '', closedAllDay: true, startTime: '09:00', endTime: '17:00', reason: '' };
-}
-
-interface AddExceptionFormProps {
-	form: BlackoutFormState;
-	onChange: ( patch: Partial< BlackoutFormState > ) => void;
-	onSubmit: () => void;
-	isBusy: boolean;
-}
-
-function AddExceptionForm( { form, onChange, onSubmit, isBusy }: AddExceptionFormProps ) {
-	return (
-		<div className="reservant-staff-screen__add-exception">
-			<TextControl
-				__next40pxDefaultSize
-				__nextHasNoMarginBottom
-				type="date"
-				label={ __( 'Date', 'reservant' ) }
-				value={ form.date }
-				onChange={ ( value ) => onChange( { date: value } ) }
-			/>
-			<CheckboxControl
-				__nextHasNoMarginBottom
-				label={ __( 'Closed all day', 'reservant' ) }
-				checked={ form.closedAllDay }
-				onChange={ ( value ) => onChange( { closedAllDay: value } ) }
-			/>
-			{ ! form.closedAllDay && (
-				<>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="time"
-						label={ __( 'Start', 'reservant' ) }
-						value={ form.startTime }
-						onChange={ ( value ) => onChange( { startTime: value } ) }
-					/>
-					<TextControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						type="time"
-						label={ __( 'End', 'reservant' ) }
-						value={ form.endTime }
-						onChange={ ( value ) => onChange( { endTime: value } ) }
-					/>
-				</>
-			) }
-			<TextControl
-				__next40pxDefaultSize
-				__nextHasNoMarginBottom
-				label={ __( 'Reason (note only, not stored)', 'reservant' ) }
-				value={ form.reason }
-				onChange={ ( value ) => onChange( { reason: value } ) }
-			/>
-			<Button variant="secondary" disabled={ '' === form.date.trim() } isBusy={ isBusy } onClick={ onSubmit }>
-				{ __( 'Add date', 'reservant' ) }
-			</Button>
-		</div>
-	);
-}
-
-interface StaffFormState {
-	name: string;
-	email: string;
-	status: Resource[ 'status' ];
-}
-
-function blankStaffForm(): StaffFormState {
-	return { name: '', email: '', status: 'active' };
-}
-
-function formFromResource( resource: Resource ): StaffFormState {
-	return { name: resource.name, email: resource.email ?? '', status: resource.status };
-}
+import { BlackoutPanel, useBlackouts } from './staff/blackouts';
+import { StaffDetailPage } from './staff/StaffDetailPage';
 
 interface StaffTableProps {
 	resources: Resource[];
-	selectedId: number | null;
 	onSelect: ( resource: Resource ) => void;
 }
 
-function StaffTable( { resources, selectedId, onSelect }: StaffTableProps ) {
+function StaffTable( { resources, onSelect }: StaffTableProps ) {
 	return (
-		<table className="reservant-staff-table">
-			<thead>
-				<tr>
-					{ /* The id is what the block's appearance panel and the shortcode's
-					     staff="" attribute ask for - this table is the one place an owner can
-					     read it (Task 17). */ }
-					<th>{ __( 'ID', 'reservant' ) }</th>
-					<th>{ __( 'Name', 'reservant' ) }</th>
-					<th>{ __( 'Email', 'reservant' ) }</th>
-					<th>{ __( 'Status', 'reservant' ) }</th>
-				</tr>
-			</thead>
-			<tbody>
-				{ resources.map( ( resource ) => (
-					<tr
-						key={ resource.id }
-						className={
-							resource.id === selectedId ? 'reservant-staff-table__row reservant-staff-table__row--selected' : 'reservant-staff-table__row'
-						}
-						onClick={ () => onSelect( resource ) }
-					>
-						<td>{ resource.id }</td>
-						<td>
-							<RowSelectButton
-								label={ resource.name }
-								isSelected={ resource.id === selectedId }
-								onSelect={ () => onSelect( resource ) }
-							/>
-						</td>
-						<td>{ resource.email ?? '' }</td>
-						<td>{ 'active' === resource.status ? __( 'Active', 'reservant' ) : __( 'Inactive', 'reservant' ) }</td>
+		<div className="rv-tablewrap">
+			{ /* The list-screen head every catalog card carries: what this table is, and how many
+			     rows it is showing. The count is of VISIBLE rows - with inactive staff hidden it
+			     agrees with what is on screen, and the checkbox above already says how many more
+			     are hidden. */ }
+			<div className="rv-panel__head">
+				<h2 className="rv-panel__title">{ __( 'Staff', 'reservant' ) }</h2>
+				<span className="rv-panel__meta">
+					{ sprintf(
+						/* translators: %d: how many staff members the table is showing. */
+						_n( '%d staff member', '%d staff members', resources.length, 'reservant' ),
+						resources.length
+					) }
+				</span>
+			</div>
+			<table className="rv-table">
+				<thead>
+					<tr>
+						{ /* The id is what the block's appearance panel and the shortcode's
+						     staff="" attribute ask for - this table is the one place an owner can
+						     read it (Task 17). */ }
+						<th>{ __( 'ID', 'reservant' ) }</th>
+						<th>{ __( 'Name', 'reservant' ) }</th>
+						<th>{ __( 'Email', 'reservant' ) }</th>
+						<th>{ __( 'Status', 'reservant' ) }</th>
 					</tr>
-				) ) }
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{ resources.map( ( resource ) => (
+						<tr key={ resource.id } className="rv-table__row--pick" onClick={ () => onSelect( resource ) }>
+							<td className="rv-num">{ resource.id }</td>
+							<td>
+								<RowSelectButton label={ resource.name } onSelect={ () => onSelect( resource ) } />
+							</td>
+							<td className="rv-mono">{ resource.email ?? '' }</td>
+							<td>
+								<span className={ 'active' === resource.status ? 'rv-chip rv-chip--live' : 'rv-chip rv-chip--past' }>
+									{ 'active' === resource.status ? __( 'Active', 'reservant' ) : __( 'Inactive', 'reservant' ) }
+								</span>
+							</td>
+						</tr>
+					) ) }
+				</tbody>
+			</table>
+		</div>
 	);
 }
 
 /**
- * The staff catalog screen (Task 16 brief): a table plus an edit form (identity, the linked WP user
- * via a core `/wp/v2/users?search=` combobox, a services checklist, a 7-row weekly rules editor with
- * multiple windows per weekday, and the resource's own exceptions list with delete), plus a
- * business-wide blackouts panel.
- *
- * Both exceptions panels are backed by `useExceptions()` (`GET /admin/exceptions`, Task 16b
- * gap-filler): the business-wide panel calls it with no `resourceId` (business-wide rows only), the
- * per-resource panel calls it with the selected resource's id. Neither keeps its own
- * session-tracking state any more - `useAddException`/`useRemoveException` invalidate the matching
- * `useExceptions()` cache entry on success, so a reload (or another admin's edit, on next refetch)
- * is always reflected rather than only what THIS screen session has added or removed.
+ * The hash id resolved to its page: the create form (`#/new`), a staff member's own page, or the
+ * not-found notice - the same detail-only hash convention `ServicesScreen` rides
+ * (`App.parseHash`), so a staff member's editor is a PAGE exactly the way a service's is. That is
+ * the settled uniformity ruling: every Set up record edits on a full page with named sections and
+ * a sticky save bar; modals belong to the Today side's transient acts (a booking's detail, the
+ * manual booking) that overlay a screen an operator is coming straight back to.
  */
-export function StaffScreen() {
-	const { addToast } = useToasts();
+function StaffDetailRoute( { id }: { id: string } ) {
 	const resourcesQuery = useResources();
-	const servicesQuery = useServices();
-	const saveResource = useSaveResource();
-	const addException = useAddException();
-	const removeException = useRemoveException();
 
-	const [ selectedId, setSelectedId ] = useState< number | null >( null );
-	const [ form, setForm ] = useState< StaffFormState >( blankStaffForm() );
-	const [ wpUserId, setWpUserId ] = useState< number | null >( null );
-	const [ serviceIds, setServiceIds ] = useState< number[] >( [] );
-	const [ rules, setRules ] = useState< RuleRow[] >( [] );
-	const [ exceptionForm, setExceptionForm ] = useState< BlackoutFormState >( blankBlackoutForm() );
-	const [ businessForm, setBusinessForm ] = useState< BlackoutFormState >( blankBlackoutForm() );
+	if ( 'new' === id ) {
+		return <StaffDetailPage resource={ null } />;
+	}
+
+	const state = resolveListDetail( resourcesQuery, id );
+	if ( 'found' !== state.kind ) {
+		return (
+			<DetailStates
+				state={ state }
+				errorText={ __( 'Could not load staff.', 'reservant' ) }
+				notFoundText={ __( 'No staff member with this id.', 'reservant' ) }
+			/>
+		);
+	}
+
+	return <StaffDetailPage resource={ state.row } />;
+}
+
+export interface StaffScreenProps {
+	/** The detail hash's id, from `App.parseHash` - absent on the bare list URL. */
+	id?: string;
+}
+
+export function StaffScreen( { id }: StaffScreenProps ) {
+	// Branch before any hook: the list and a detail page each own their own hook set, and the
+	// route key App puts on the error boundary remounts this component when the hash id changes.
+	if ( undefined !== id ) {
+		return <StaffDetailRoute id={ id } />;
+	}
+	return <StaffList />;
+}
+
+/**
+ * The staff catalog screen (Task 16 brief): the roster table plus the business-wide blackout
+ * panel. Everything about ONE staff member - identity, the linked WP user, services, weekly
+ * rules, per-member exceptions, deletion - lives on their own page now (`StaffDetailPage`); a row
+ * routes there, exactly as a services row routes to its service. The business-wide dates stay
+ * here because they are not any one member's fact - they close the whole business.
+ */
+function StaffList() {
+	const resourcesQuery = useResources();
 	const [ showInactive, setShowInactive ] = useState( false );
 
-	const businessExceptionsQuery = useExceptions();
-	// `selectedId ?? undefined` falls back to the business-wide query when nothing is selected - the
-	// per-resource panel that consumes this is only rendered once `selected` is non-null, so that
-	// fallback result is fetched (react-query dedupes it against `businessExceptionsQuery`'s own
-	// identical key) but never actually displayed.
-	const resourceExceptionsQuery = useExceptions( selectedId ?? undefined );
+	// The list's own blackout scope: business-wide only, so no resource id.
+	const blackouts = useBlackouts( null );
 
 	const resources = resourcesQuery.data ?? [];
-	// A VIEW filter over the full catalog `useResources()` returns (inactive rows included), not a
-	// fetch filter - the same shape `ServicesScreen` uses, and for the same reason: without it a
-	// deactivated staff member is unreachable, so the Status select that deactivated them (rendered
-	// only for a row selected from this table) can never put them back. The selected row always stays
-	// visible so deactivating the row being edited does not make it vanish under the open form.
-	const visibleResources = resources.filter(
-		( resource ) => showInactive || 'active' === resource.status || resource.id === selectedId
-	);
+	// A VIEW filter, not a fetch filter - `useResources()` returns the full roster, inactive rows
+	// included, which is what keeps deactivation a two-way door: a resting row can be listed,
+	// opened, and flipped back to Active from its own page.
+	const visibleResources = resources.filter( ( resource ) => showInactive || 'active' === resource.status );
 	const inactiveCount = resources.filter( ( resource ) => 'inactive' === resource.status ).length;
-	// Deliberately NOT kept in sync with `resourcesQuery.data` via an effect: react-query refetches
-	// this list in the background (e.g. `refetchOnWindowFocus`), and an effect keyed on the selected
-	// row would silently overwrite unsaved local edits (rules mid-build, a service just ticked) the
-	// moment that refetch lands. `rules`/`serviceIds`/`wpUserId` are seeded ONLY by an explicit
-	// `selectResource()` call (a row click, or a save's own `onSuccess` re-selecting the saved row) -
-	// never by a background data change underneath an open, unsaved form.
-	const selected = resources.find( ( resource ) => resource.id === selectedId ) ?? null;
-
-	function selectResource( resource: Resource ): void {
-		setSelectedId( resource.id );
-		setForm( formFromResource( resource ) );
-		setWpUserId( resource.wp_user_id );
-		setServiceIds( resource.service_ids );
-		setRules( rulesFromResource( resource ) );
-	}
-
-	function startNew(): void {
-		setSelectedId( null );
-		setForm( blankStaffForm() );
-		setWpUserId( null );
-		setServiceIds( [] );
-		setRules( [] );
-	}
-
-	function toggleService( serviceId: number, checked: boolean ): void {
-		setServiceIds( ( current ) => ( checked ? [ ...current, serviceId ] : current.filter( ( id ) => id !== serviceId ) ) );
-	}
-
-	function addRule( weekday: number ): void {
-		setRules( ( current ) => [ ...current, { key: newRuleKey(), weekday, start_time: '09:00', end_time: '17:00' } ] );
-	}
-
-	function removeRule( key: string ): void {
-		setRules( ( current ) => current.filter( ( rule ) => rule.key !== key ) );
-	}
-
-	function changeRule( key: string, patch: Partial< Pick< RuleRow, 'start_time' | 'end_time' > > ): void {
-		setRules( ( current ) => current.map( ( rule ) => ( rule.key === key ? { ...rule, ...patch } : rule ) ) );
-	}
-
-	function handleSave(): void {
-		saveResource.mutate(
-			{
-				id: selectedId ?? undefined,
-				name: form.name,
-				email: '' === form.email.trim() ? null : form.email,
-				wp_user_id: wpUserId,
-				status: form.status,
-				service_ids: serviceIds,
-				rules: rules.map( ( rule ) => ( { weekday: rule.weekday, start_time: rule.start_time, end_time: rule.end_time } ) ),
-			},
-			{
-				onSuccess: ( saved ) => {
-					addToast( __( 'Staff member saved.', 'reservant' ) );
-					selectResource( saved );
-				},
-				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
-			}
-		);
-	}
-
-	function exceptionPayload( blackout: BlackoutFormState, resourceId: number | null ): ExceptionInput {
-		return {
-			resourceId,
-			date: blackout.date,
-			start_time: blackout.closedAllDay ? undefined : blackout.startTime,
-			end_time: blackout.closedAllDay ? undefined : blackout.endTime,
-			reason: '' === blackout.reason.trim() ? undefined : blackout.reason,
-		};
-	}
-
-	function handleAddResourceException(): void {
-		if ( null === selectedId ) {
-			return;
-		}
-		addException.mutate( exceptionPayload( exceptionForm, selectedId ), {
-			onSuccess: () => {
-				addToast( __( 'Blackout date added.', 'reservant' ) );
-				setExceptionForm( blankBlackoutForm() );
-			},
-			onError: ( error ) => addToast( errorMessage( error ), 'error' ),
-		} );
-	}
-
-	function handleRemoveResourceException( exception: AvailabilityExceptionListItem ): void {
-		if ( null === selectedId ) {
-			return;
-		}
-		removeException.mutate(
-			{
-				resourceId: selectedId,
-				date: exception.date,
-				start_time: exception.start_time ?? undefined,
-				end_time: exception.end_time ?? undefined,
-			},
-			{
-				onSuccess: () => addToast( __( 'Blackout date removed.', 'reservant' ) ),
-				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
-			}
-		);
-	}
-
-	function handleAddBusinessBlackout(): void {
-		addException.mutate( exceptionPayload( businessForm, null ), {
-			onSuccess: () => {
-				addToast( __( 'Business-wide blackout added.', 'reservant' ) );
-				setBusinessForm( blankBlackoutForm() );
-			},
-			onError: ( error ) => addToast( errorMessage( error ), 'error' ),
-		} );
-	}
-
-	function handleRemoveBusinessBlackout( exception: AvailabilityExceptionListItem ): void {
-		removeException.mutate(
-			{
-				resourceId: null,
-				date: exception.date,
-				start_time: exception.start_time ?? undefined,
-				end_time: exception.end_time ?? undefined,
-			},
-			{
-				onSuccess: () => addToast( __( 'Business-wide blackout removed.', 'reservant' ) ),
-				onError: ( error ) => addToast( errorMessage( error ), 'error' ),
-			}
-		);
-	}
-
-	const canSave = '' !== form.name.trim();
 
 	return (
-		<div className="reservant-staff-screen">
-			{ resourcesQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load staff.', 'reservant' ) }
-				</Notice>
-			) }
-			{ resourcesQuery.isLoading && <Spinner /> }
+		<div className="rv-stack">
+			<ListStatus query={ resourcesQuery } errorText={ __( 'Could not load staff.', 'reservant' ) } />
 
-			<Button variant="primary" onClick={ startNew }>
-				{ __( 'New staff member', 'reservant' ) }
-			</Button>
+			<div>
+				<Button variant="primary" onClick={ () => ( window.location.hash = '#/new' ) }>
+					{ __( 'New staff member', 'reservant' ) }
+				</Button>
+			</div>
 
 			<CheckboxControl
 				__nextHasNoMarginBottom
@@ -522,98 +148,46 @@ export function StaffScreen() {
 				onChange={ setShowInactive }
 			/>
 
-			<StaffTable resources={ visibleResources } selectedId={ selectedId } onSelect={ selectResource } />
-
-			<div className="reservant-staff-screen__editor">
-				<h2>{ null === selectedId ? __( 'New staff member', 'reservant' ) : __( 'Edit staff member', 'reservant' ) }</h2>
-
-				<TextControl
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					label={ __( 'Name', 'reservant' ) }
-					value={ form.name }
-					onChange={ ( value ) => setForm( ( current ) => ( { ...current, name: value } ) ) }
+			<ListContent
+				query={ resourcesQuery }
+				count={ visibleResources.length }
+				emptyTitle={ __( 'No staff yet', 'reservant' ) }
+				emptyBody={ __( 'Add the people who take bookings, then give each one their hours.', 'reservant' ) }
+			>
+				<StaffTable
+					resources={ visibleResources }
+					onSelect={ ( resource ) => {
+						// The row routes to the member's own page - the detail-only hash convention
+						// (`App.parseHash`), exactly as a services row routes to its service.
+						window.location.hash = `#/${ resource.id }`;
+					} }
 				/>
-				<TextControl
-					__next40pxDefaultSize
-					__nextHasNoMarginBottom
-					type="email"
-					label={ __( 'Email', 'reservant' ) }
-					value={ form.email }
-					onChange={ ( value ) => setForm( ( current ) => ( { ...current, email: value } ) ) }
-				/>
-				<WpUserLinkControl wpUserId={ wpUserId } onChange={ setWpUserId } />
+			</ListContent>
 
-				{ null !== selectedId && (
-					<SelectControl
-						__next40pxDefaultSize
-						__nextHasNoMarginBottom
-						label={ __( 'Status', 'reservant' ) }
-						value={ form.status }
-						options={ [
-							{ label: __( 'Active', 'reservant' ), value: 'active' },
-							{ label: __( 'Inactive', 'reservant' ), value: 'inactive' },
-						] }
-						onChange={ ( value ) => setForm( ( current ) => ( { ...current, status: value as Resource[ 'status' ] } ) ) }
+			{ /* A real card, not a loose heading over loose rows: the head names the section and
+			     its scope, the body holds the dates and the add form. The scope meta earns its place
+			     because the SAME list-and-form also renders on a member's page scoped to one person -
+			     these are the dates that close the whole business. `.rv-form` caps the body's content
+			     the way the Settings sections are capped, while the card itself still spans the
+			     screen like the table above it. */ }
+			<section className="rv-panel" data-testid="staff-business-blackouts">
+				<div className="rv-panel__head">
+					<h2 className="rv-panel__title">{ __( 'Business-wide blackouts', 'reservant' ) }</h2>
+					<span className="rv-panel__meta">{ __( 'Applies to all staff', 'reservant' ) }</span>
+				</div>
+				<div className="rv-panel__body rv-form rv-stack rv-stack--tight">
+					<BlackoutPanel
+						errorText={ __( 'Could not load business-wide blackout dates.', 'reservant' ) }
+						query={ blackouts.businessQuery }
+						form={ blackouts.businessForm }
+						onChangeForm={ blackouts.patchBusinessForm }
+						onSubmit={ blackouts.addBusinessBlackout }
+						onDelete={ blackouts.removeBusinessBlackout }
+						addBusy={ blackouts.addPending }
+						removeBusy={ blackouts.removePending }
 					/>
-				) }
-
-				<h3>{ __( 'Services performed', 'reservant' ) }</h3>
-				<ServicesChecklist services={ servicesQuery.data ?? [] } selectedIds={ serviceIds } onToggle={ toggleService } />
-
-				<h3>{ __( 'Weekly availability', 'reservant' ) }</h3>
-				<WeeklyRulesEditor rules={ rules } onAdd={ addRule } onRemove={ removeRule } onChange={ changeRule } />
-
-				<Button variant="primary" disabled={ ! canSave } isBusy={ saveResource.isPending } onClick={ handleSave }>
-					{ __( 'Save staff member', 'reservant' ) }
-				</Button>
-
-				{ null !== selected && (
-					<>
-						<h3>{ __( 'Exceptions (this staff member)', 'reservant' ) }</h3>
-						{ resourceExceptionsQuery.isError && (
-							<Notice status="error" isDismissible={ false }>
-								{ __( 'Could not load this staff member\'s blackout dates.', 'reservant' ) }
-							</Notice>
-						) }
-						<ExceptionsList
-							title={ __( 'Blackout dates', 'reservant' ) }
-							exceptions={ resourceExceptionsQuery.data ?? [] }
-							onDelete={ handleRemoveResourceException }
-							isBusy={ removeException.isPending }
-							isLoading={ resourceExceptionsQuery.isLoading }
-						/>
-						<AddExceptionForm
-							form={ exceptionForm }
-							onChange={ ( patch ) => setExceptionForm( ( current ) => ( { ...current, ...patch } ) ) }
-							onSubmit={ handleAddResourceException }
-							isBusy={ addException.isPending }
-						/>
-					</>
-				) }
-			</div>
-
-			<div className="reservant-staff-screen__business-blackouts">
-				<h2>{ __( 'Business-wide blackouts', 'reservant' ) }</h2>
-				{ businessExceptionsQuery.isError && (
-					<Notice status="error" isDismissible={ false }>
-						{ __( 'Could not load business-wide blackout dates.', 'reservant' ) }
-					</Notice>
-				) }
-				<ExceptionsList
-					title={ __( 'Blackout dates', 'reservant' ) }
-					exceptions={ businessExceptionsQuery.data ?? [] }
-					onDelete={ handleRemoveBusinessBlackout }
-					isBusy={ removeException.isPending }
-					isLoading={ businessExceptionsQuery.isLoading }
-				/>
-				<AddExceptionForm
-					form={ businessForm }
-					onChange={ ( patch ) => setBusinessForm( ( current ) => ( { ...current, ...patch } ) ) }
-					onSubmit={ handleAddBusinessBlackout }
-					isBusy={ addException.isPending }
-				/>
-			</div>
+				</div>
+			</section>
 		</div>
 	);
 }

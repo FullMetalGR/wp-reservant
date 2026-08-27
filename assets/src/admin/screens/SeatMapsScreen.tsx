@@ -1,251 +1,378 @@
-import { useState } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
-import { Button, Notice, Spinner, TextControl, TextareaControl } from '@wordpress/components';
+import { __, _n, sprintf } from '@wordpress/i18n';
+import { Button, Notice, Spinner, TextControl } from '../components/ui';
+import { DetailStates, ListContent, ListStatus, resolveListDetail } from '../components/listDetail';
 import { isReferencedConflict } from '../api/client';
-import { useSaveSeatMap, useSeatMaps } from '../api/queries';
-import type { Seat, SeatMap } from '../api/types';
+import { useSaveSeatMap, useSeatMaps, useSettings } from '../api/queries';
+import type { SeatMap } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
-import { useToasts } from '../components/Toasts';
+import { useToasts, type ToastContextValue } from '../components/Toasts';
 import { ApiError, errorMessage } from '../../shared';
+import { PanelSection } from './services/pageChrome';
+import { ZonesPanel } from './seatmaps/ZonesPanel';
+import { EditorHeader, LayoutPanelSection, SeatInspector, SeedPanel } from './seatmaps/editorPanels';
+import { MAX_COLS, MAX_ROWS, useSeatMapEditor, type EditorActions } from './seatmaps/editorState';
+import { canSaveMap, hiddenCount, orderedKeys, savePayload, tileLabels } from './seatmaps/layout';
 
-const EXAMPLE_SPEC = 'rows A-J, 12 per row, aisle after 6';
+/**
+ * The maps a 409 `referenced` has been observed for this session. Module-level rather than screen
+ * state on purpose: the screen remounts between the list and a map's page (the route-keyed error
+ * boundary), and a lock that evaporated on navigation would invite retrying the same doomed edit.
+ * There is no "is this map locked" GET field to read instead - save-time discovery is all there
+ * is. `resetSeatMapLocks()` exists for tests, which share module state.
+ */
+const lockedMapIds = new Set< number >();
 
-interface SeatRow {
-	sortRow: number;
-	seats: Seat[];
+export function resetSeatMapLocks(): void {
+	lockedMapIds.clear();
+}
+
+function mapTitle( map: SeatMap | null ): string {
+	return null === map ? __( 'New seat map', 'reservant' ) : map.name;
 }
 
 /**
- * Groups a map's seats into rows by `sort_row` (never assumed contiguous or 1-based - a spec's
- * rows are lettered, `SeatMapSpec::seats()` numbers `sort_row` off that label range), each row's
- * own seats ordered by `sort_col` - the shape `SeatMapPreview` renders.
+ * A save's landing: the first save of a new map routes to `#/{id}` (the create-then-detail
+ * motion every create form shares); an existing map re-seeds the whole editor from the server's
+ * answer through the state module's `saved` transition, so what is on screen is exactly what is
+ * stored - auto labels, zone ids and all.
  */
-function groupIntoRows( seats: Seat[] ): SeatRow[] {
-	const byRow = new Map< number, Seat[] >();
-	for ( const seat of seats ) {
-		const row = byRow.get( seat.sort_row ) ?? [];
-		row.push( seat );
-		byRow.set( seat.sort_row, row );
+function applySavedMap(
+	saved: SeatMap,
+	map: SeatMap | null,
+	addToast: ToastContextValue[ 'addToast' ],
+	actions: EditorActions
+): void {
+	addToast( __( 'Seat map saved.', 'reservant' ) );
+	if ( null === map ) {
+		window.location.hash = `#/${ saved.id }`;
+		return;
 	}
-	return Array.from( byRow.entries() )
-		.sort( ( [ a ], [ b ] ) => a - b )
-		.map( ( [ sortRow, rowSeats ] ) => ( { sortRow, seats: [ ...rowSeats ].sort( ( a, b ) => a.sort_col - b.sort_col ) } ) );
-}
-
-function cellLabel( seat: Seat ): string {
-	return 'seat' === seat.kind ? seat.seat_label : '';
+	actions.saved( saved );
 }
 
 /**
- * The live grid preview (Task 16 brief): one row element per distinct `sort_row`, one cell per
- * seat - chips for `kind` (seat/aisle/blocked), the aisle/blocked ones marked distinctly via both
- * `data-kind` and a `--{kind}` class. Server-driven, not a client-side spec parser: it renders
- * whatever `seats` the currently loaded map carries, which only changes once a save round-trips
- * through `SeatMapSpec::parse()` on the server - there is no local grammar for the spec text here,
- * so a brand-new, unsaved map has nothing to preview yet.
+ * A save's refusals, each to its own surface: a 400 is the layout's own sentence
+ * (`LayoutError` - `Errors::badRequest()` puts it in `detail`, which `errorMessage()` prefers),
+ * shown beside the grid it is about; a 409 `referenced` locks the map for the session; anything
+ * else is an ordinary error toast.
  */
-export function SeatMapPreview( { seats }: { seats: Seat[] } ) {
-	const rows = groupIntoRows( seats );
+function saveMapFailure(
+	error: Error,
+	map: SeatMap | null,
+	addToast: ToastContextValue[ 'addToast' ],
+	actions: EditorActions
+): void {
+	if ( error instanceof ApiError && 400 === error.status ) {
+		actions.saveRefused( errorMessage( error ) );
+		return;
+	}
+	if ( isReferencedConflict( error ) && null !== map ) {
+		lockedMapIds.add( map.id );
+		actions.lockRefused();
+		addToast( errorMessage( error ), 'error' );
+		return;
+	}
+	addToast( errorMessage( error ), 'error' );
+}
+
+/** "Seat maps / Main hall" - the trail ends where the operator stands, and the first crumb is the way back. */
+function SeatMapCrumbs( { name }: { name: string } ) {
 	return (
-		<div className="reservant-seatmap-preview">
-			{ rows.map( ( row ) => (
-				<div className="reservant-seatmap-preview__row" data-testid="seatmap-row" key={ row.sortRow }>
-					{ row.seats.map( ( seat ) => (
-						<span
-							key={ seat.id }
-							data-testid="seatmap-cell"
-							data-kind={ seat.kind }
-							className={ `reservant-seatmap-preview__cell reservant-seatmap-preview__cell--${ seat.kind }` }
-						>
-							{ cellLabel( seat ) }
-						</span>
-					) ) }
-				</div>
-			) ) }
-		</div>
+		<nav className="rv-crumbs" aria-label={ __( 'Breadcrumb', 'reservant' ) }>
+			<a
+				href="#/"
+				onClick={ ( event ) => {
+					event.preventDefault();
+					window.location.hash = '';
+				} }
+			>
+				{ __( 'Seat maps', 'reservant' ) }
+			</a>
+			<span aria-hidden="true">/</span>
+			<span>{ name }</span>
+		</nav>
 	);
 }
 
-interface SeatMapListProps {
-	seatMaps: SeatMap[];
-	selectedId: number | null;
-	lockedIds: ReadonlySet< number >;
-	onSelect: ( id: number ) => void;
-	onNew: () => void;
-}
-
-function SeatMapList( { seatMaps, selectedId, lockedIds, onSelect, onNew }: SeatMapListProps ) {
-	return (
-		<div className="reservant-seatmaps-screen__list">
-			<Button variant="primary" onClick={ onNew }>
-				{ __( 'New seat map', 'reservant' ) }
-			</Button>
-			<table className="reservant-seatmaps-table">
-				<thead>
-					<tr>
-						<th>{ __( 'Name', 'reservant' ) }</th>
-						<th>{ __( 'Seats', 'reservant' ) }</th>
-						<th>{ __( 'Status', 'reservant' ) }</th>
-					</tr>
-				</thead>
-				<tbody>
-					{ seatMaps.map( ( map ) => (
-						<tr
-							key={ map.id }
-							className={
-								map.id === selectedId
-									? 'reservant-seatmaps-table__row reservant-seatmaps-table__row--selected'
-									: 'reservant-seatmaps-table__row'
-							}
-							onClick={ () => onSelect( map.id ) }
-						>
-							<td>
-								<RowSelectButton label={ map.name } isSelected={ map.id === selectedId } onSelect={ () => onSelect( map.id ) } />
-							</td>
-							<td>{ map.seats.length }</td>
-							<td>{ lockedIds.has( map.id ) ? __( 'Locked (in use)', 'reservant' ) : __( 'Editable', 'reservant' ) }</td>
-						</tr>
-					) ) }
-				</tbody>
-			</table>
-		</div>
-	);
+interface SeatMapDetailPageProps {
+	/** The persisted map this page edits, or null for `#/new`. */
+	map: SeatMap | null;
 }
 
 /**
- * The seat map catalog screen (Task 16 brief): a list, a name/spec editor with the live
- * `SeatMapPreview`, inline parse errors surfaced from a 400 (`SpecParseError`'s own message,
- * forwarded verbatim in `ApiError.detail`), and an edit lock once a save answers 409 `referenced` -
- * some seat on the map is already claimed by an active booking, so re-parsing it would silently
- * renumber a seat a live claim still names (`SeatMapsAdminController`'s own class docblock). The
- * lock is per-map and client-side only (there is no "is this map locked" GET field); it persists
- * for the rest of this session once observed, so a caller cannot retry the same doomed edit twice.
+ * The settings gate in front of the editor: flat zone modifiers are money, and money display
+ * needs the site currency BEFORE the editor seeds its typed-amount state - seeding on a EUR
+ * guess and re-scaling when a JPY answer lands would corrupt what the admin is mid-typing.
  */
-export function SeatMapsScreen() {
+function SeatMapDetailPage( { map }: SeatMapDetailPageProps ) {
+	const settingsQuery = useSettings();
+	if ( settingsQuery.isLoading ) {
+		return <Spinner />;
+	}
+	if ( undefined === settingsQuery.data ) {
+		return (
+			<Notice status="error" isDismissible={ false }>
+				{ __( 'Could not load settings.', 'reservant' ) }
+			</Notice>
+		);
+	}
+	return <SeatMapEditor map={ map } currency={ settingsQuery.data.currency } />;
+}
+
+/**
+ * One seat map, on its own page: `admin.php?page=reservant-seat-maps#/{id}`, or `#/new` while
+ * creating - the same shell every other Set up record edits in. The grid IS the editor: every
+ * tile is a paintable button, the toolbar arms what a press paints (seats, a zone, the eraser -
+ * or Select, which opens a seat's inspector), auto names recompute live as tiles toggle, and the
+ * whole layout saves in one act. Shrinking the grid HIDES out-of-bounds tiles rather than
+ * destroying them - growing back restores, only a save forgets - which is why the crop needs a
+ * notice, not a confirm.
+ *
+ * The 409 lock survives from the text-spec era unchanged: once any seat is claimed by an active
+ * booking the map renders read-only, because repainting would renumber seats a live claim still
+ * names (`SeatMapsAdminController`'s own class docblock).
+ */
+function SeatMapEditor( { map, currency }: { map: SeatMap | null; currency: string } ) {
 	const { addToast } = useToasts();
-	const seatMapsQuery = useSeatMaps();
 	const saveSeatMap = useSaveSeatMap();
 
-	const [ selectedId, setSelectedId ] = useState< number | null >( null );
-	const [ name, setName ] = useState( '' );
-	const [ spec, setSpec ] = useState( '' );
-	const [ parseError, setParseError ] = useState< string | null >( null );
-	const [ lockedIds, setLockedIds ] = useState< ReadonlySet< number > >( new Set() );
-	// The map a save just answered with, kept only until another row is selected. `GET
-	// /admin/seat-maps` carries every row's `seats` (`SeatMapsAdminController::index()`), so the
-	// selected row's grid is normally read straight off the list - but a save's own invalidation
-	// refetch is asynchronous, and a re-parsed spec's NEW grid is already in hand before it lands.
-	// Preferring it here is what makes the preview show what was just saved rather than the previous
-	// parse for the width of that refetch.
-	const [ savedMap, setSavedMap ] = useState< SeatMap | null >( null );
+	// The whole editor state and its invariants, one module (`editorState.ts`): a press paints or
+	// inspects, a zone deletion disarms its brush and remaps tiles in the same transition, and a
+	// save answer re-seeds the layout - the screen only renders and dispatches.
+	const { state, actions } = useSeatMapEditor( {
+		map,
+		currency,
+		locked: null !== map && lockedMapIds.has( map.id ),
+	} );
 
-	const seatMaps = seatMapsQuery.data ?? [];
-	const listed = seatMaps.find( ( map ) => map.id === selectedId ) ?? null;
-	const selected = null !== savedMap && savedMap.id === selectedId ? savedMap : listed;
-	const isLocked = null !== selectedId && lockedIds.has( selectedId );
-
-	function selectMap( id: number ): void {
-		const map = seatMaps.find( ( entry ) => entry.id === id );
-		if ( undefined === map ) {
-			return;
-		}
-		setSelectedId( id );
-		setName( map.name );
-		setSpec( map.spec );
-		setParseError( null );
-		setSavedMap( null );
-	}
-
-	function startNew(): void {
-		setSelectedId( null );
-		setName( '' );
-		setSpec( '' );
-		setParseError( null );
-		setSavedMap( null );
-	}
+	const labels = tileLabels( state.tiles, state.grid );
+	const seatTotal = orderedKeys( state.tiles, state.grid ).length;
 
 	function handleSave(): void {
-		setParseError( null );
+		actions.saveStarted();
 		saveSeatMap.mutate(
-			{ id: selectedId ?? undefined, name, spec },
+			{ id: map?.id, ...savePayload( state.name, state.grid, state.zones, state.tiles, currency ) },
 			{
-				onSuccess: ( saved ) => {
-					addToast( __( 'Seat map saved.', 'reservant' ) );
-					setSelectedId( saved.id );
-					setSavedMap( saved );
-				},
-				onError: ( error ) => {
-					// A 400 here is a `SpecParseError` - `Rest\Errors::badRequest()` puts the parser's
-					// own sentence in `detail` (its `message` is the useless literal
-					// `invalid_request`), which `errorMessage()` is precisely what prefers.
-					if ( error instanceof ApiError && 400 === error.status ) {
-						setParseError( errorMessage( error ) );
-						return;
-					}
-					if ( isReferencedConflict( error ) && null !== selectedId ) {
-						setLockedIds( ( current ) => new Set( current ).add( selectedId ) );
-						addToast( errorMessage( error ), 'error' );
-						return;
-					}
-					addToast( errorMessage( error ), 'error' );
-				},
+				onSuccess: ( saved ) => applySavedMap( saved, map, addToast, actions ),
+				onError: ( error ) => saveMapFailure( error, map, addToast, actions ),
 			}
 		);
 	}
 
-	const canSave = '' !== name.trim() && '' !== spec.trim() && ! isLocked;
+	const title = mapTitle( map );
+	const inspected = null === state.inspecting ? undefined : state.tiles.get( state.inspecting );
 
 	return (
-		<div className="reservant-seatmaps-screen">
-			{ seatMapsQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load seat maps.', 'reservant' ) }
-				</Notice>
-			) }
-			{ seatMapsQuery.isLoading && <Spinner /> }
+		<div className="rv-form rv-stack">
+			<SeatMapCrumbs name={ title } />
+			<EditorHeader title={ title } locked={ state.locked } />
 
-			<SeatMapList seatMaps={ seatMaps } selectedId={ selectedId } lockedIds={ lockedIds } onSelect={ selectMap } onNew={ startNew } />
-
-			<div className="reservant-seatmaps-screen__editor">
-				<h2>{ null === selectedId ? __( 'New seat map', 'reservant' ) : __( 'Edit seat map', 'reservant' ) }</h2>
-
-				{ isLocked && (
-					<Notice status="warning" isDismissible={ false }>
-						{ __( 'This seat map is locked: a seat on it is already claimed by an active booking, so it can no longer be edited.', 'reservant' ) }
-					</Notice>
-				) }
-
+			<PanelSection title={ __( 'Basics', 'reservant' ) }>
 				<TextControl
 					__next40pxDefaultSize
 					__nextHasNoMarginBottom
 					label={ __( 'Name', 'reservant' ) }
-					value={ name }
-					disabled={ isLocked }
-					onChange={ setName }
+					value={ state.name }
+					disabled={ state.locked }
+					onChange={ actions.rename }
 				/>
-				<TextareaControl
-					__nextHasNoMarginBottom
-					label={ __( 'Spec', 'reservant' ) }
-					help={ __( 'e.g. "rows A-J, 12 per row, aisle after 6"', 'reservant' ) }
-					placeholder={ EXAMPLE_SPEC }
-					value={ spec }
-					disabled={ isLocked }
-					onChange={ setSpec }
+				<div className="rv-row">
+					<TextControl
+						__next40pxDefaultSize
+						__nextHasNoMarginBottom
+						type="number"
+						min={ 1 }
+						max={ MAX_ROWS }
+						label={ __( 'Grid rows', 'reservant' ) }
+						value={ String( state.grid.rows ) }
+						disabled={ state.locked }
+						onChange={ ( value ) => actions.resize( { rows: parseInt( value, 10 ) || 1 } ) }
+					/>
+					<TextControl
+						__next40pxDefaultSize
+						__nextHasNoMarginBottom
+						type="number"
+						min={ 1 }
+						max={ MAX_COLS }
+						label={ __( 'Grid columns', 'reservant' ) }
+						value={ String( state.grid.cols ) }
+						disabled={ state.locked }
+						onChange={ ( value ) => actions.resize( { cols: parseInt( value, 10 ) || 1 } ) }
+					/>
+				</div>
+				<SeedPanel
+					locked={ state.locked }
+					hasTiles={ state.tiles.size > 0 }
+					maxRows={ MAX_ROWS }
+					maxCols={ MAX_COLS }
+					onFill={ ( built ) => actions.seed( built.grid, built.tiles ) }
+					onOverflow={ actions.seedOverflow }
 				/>
+			</PanelSection>
 
-				{ null !== parseError && (
-					<Notice status="error" isDismissible={ false }>
-						{ parseError }
-					</Notice>
-				) }
+			<PanelSection title={ __( 'Zones', 'reservant' ) }>
+				<ZonesPanel
+					zones={ state.zones }
+					currency={ currency }
+					disabled={ state.locked }
+					onChange={ actions.zonesChanged }
+					onDelete={ actions.zoneDeleted }
+				/>
+			</PanelSection>
 
-				<Button variant="primary" disabled={ ! canSave } isBusy={ saveSeatMap.isPending } onClick={ handleSave }>
+			<PanelSection title={ __( 'Layout', 'reservant' ) }>
+				<LayoutPanelSection
+					locked={ state.locked }
+					zones={ state.zones }
+					tool={ state.tool }
+					onArm={ actions.arm }
+					grid={ state.grid }
+					tiles={ state.tiles }
+					labels={ labels }
+					onPress={ ( row, col ) => actions.paint( row, col, false ) }
+					onDragOver={ ( row, col ) => actions.paint( row, col, true ) }
+					currency={ currency }
+					seatTotal={ seatTotal }
+					hidden={ hiddenCount( state.tiles, state.grid ) }
+					layoutError={ state.layoutError }
+				/>
+			</PanelSection>
+
+			{ null !== state.inspecting && undefined !== inspected && (
+				<PanelSection
+					/* translators: %s: the seat's current name. */
+					title={ sprintf( __( 'Seat %s', 'reservant' ), labels.get( state.inspecting ) ?? '' ) }
+				>
+					<SeatInspector
+						tile={ inspected }
+						zones={ state.zones }
+						locked={ state.locked }
+						onEdit={ actions.editTile }
+						onClose={ actions.closeInspector }
+					/>
+				</PanelSection>
+			) }
+
+			<div className="rv-savebar">
+				<Button
+					variant="primary"
+					disabled={ ! canSaveMap( state.name, seatTotal, state.locked ) }
+					isBusy={ saveSeatMap.isPending }
+					onClick={ handleSave }
+				>
 					{ __( 'Save seat map', 'reservant' ) }
 				</Button>
-
-				<h3>{ __( 'Preview', 'reservant' ) }</h3>
-				<SeatMapPreview seats={ selected?.seats ?? [] } />
 			</div>
+		</div>
+	);
+}
+
+/** The hash id resolved to its page - `#/new`, a map's own page, or the not-found notice. */
+function SeatMapDetailRoute( { id }: { id: string } ) {
+	const seatMapsQuery = useSeatMaps();
+
+	if ( 'new' === id ) {
+		return <SeatMapDetailPage map={ null } />;
+	}
+
+	const state = resolveListDetail( seatMapsQuery, id );
+	if ( 'found' !== state.kind ) {
+		return (
+			<DetailStates
+				state={ state }
+				errorText={ __( 'Could not load seat maps.', 'reservant' ) }
+				notFoundText={ __( 'No seat map with this id.', 'reservant' ) }
+			/>
+		);
+	}
+
+	return <SeatMapDetailPage map={ state.row } />;
+}
+
+export interface SeatMapsScreenProps {
+	/** The detail hash's id, from `App.parseHash` - absent on the bare list URL. */
+	id?: string;
+}
+
+export function SeatMapsScreen( { id }: SeatMapsScreenProps ) {
+	// Branch before any hook: the list and a detail page each own their own hook set, and the
+	// route key App puts on the error boundary remounts this component when the hash id changes.
+	if ( undefined !== id ) {
+		return <SeatMapDetailRoute id={ id } />;
+	}
+	return <SeatMapList />;
+}
+
+/**
+ * The seat map catalog screen: the list alone - a row routes to the map's own page
+ * (`SeatMapEditor`), where the grid, the zones and the 409 lock live.
+ */
+function SeatMapList() {
+	const seatMapsQuery = useSeatMaps();
+	const seatMaps = seatMapsQuery.data ?? [];
+
+	return (
+		<div className="rv-stack">
+			<ListStatus query={ seatMapsQuery } errorText={ __( 'Could not load seat maps.', 'reservant' ) } />
+
+			<div>
+				<Button variant="primary" onClick={ () => ( window.location.hash = '#/new' ) }>
+					{ __( 'New seat map', 'reservant' ) }
+				</Button>
+			</div>
+
+			<ListContent
+				query={ seatMapsQuery }
+				count={ seatMaps.length }
+				emptyTitle={ __( 'No seat maps yet', 'reservant' ) }
+				emptyBody={ __( 'A seat map gives an event named seats instead of a headcount.', 'reservant' ) }
+			>
+				<div className="rv-tablewrap">
+					{ /* The list-screen head every catalog card carries: what this table is, and how
+					     many rows it holds. The count is of MAPS, not seats - the Seats column already
+					     counts those per row. */ }
+					<div className="rv-panel__head">
+						<h2 className="rv-panel__title">{ __( 'Seat maps', 'reservant' ) }</h2>
+						<span className="rv-panel__meta">
+							{ sprintf(
+								/* translators: %d: how many seat maps the table is showing. */
+								_n( '%d seat map', '%d seat maps', seatMaps.length, 'reservant' ),
+								seatMaps.length
+							) }
+						</span>
+					</div>
+					<table className="rv-table">
+						<thead>
+							<tr>
+								<th>{ __( 'Name', 'reservant' ) }</th>
+								<th className="rv-table__num">{ __( 'Seats', 'reservant' ) }</th>
+								<th className="rv-table__num">{ __( 'Zones', 'reservant' ) }</th>
+								<th>{ __( 'Status', 'reservant' ) }</th>
+							</tr>
+						</thead>
+						<tbody>
+							{ seatMaps.map( ( map ) => (
+								<tr
+									key={ map.id }
+									className="rv-table__row--pick"
+									onClick={ () => ( window.location.hash = `#/${ map.id }` ) }
+								>
+									<td>
+										<RowSelectButton label={ map.name } onSelect={ () => ( window.location.hash = `#/${ map.id }` ) } />
+									</td>
+									<td className="rv-table__num">{ map.seats.length }</td>
+									<td className="rv-table__num">{ map.zones.length }</td>
+									<td>
+										<span className={ lockedMapIds.has( map.id ) ? 'rv-chip rv-chip--past' : 'rv-chip' }>
+											{ lockedMapIds.has( map.id ) ? __( 'Locked (in use)', 'reservant' ) : __( 'Editable', 'reservant' ) }
+										</span>
+									</td>
+								</tr>
+							) ) }
+						</tbody>
+					</table>
+				</div>
+			</ListContent>
 		</div>
 	);
 }

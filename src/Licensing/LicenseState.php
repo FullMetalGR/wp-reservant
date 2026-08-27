@@ -4,8 +4,8 @@ declare( strict_types=1 );
 namespace Reservant\Licensing;
 
 /**
- * Where a site's license stands right now (AGENTS.md section 1: "Premium only. Licensing abstracted
- * behind an interface").
+ * Where a site's license stands right now - premium only, licensing abstracted behind an
+ * interface.
  *
  * Five cases, and the split between them is deliberately about WHY a license is not working rather
  * than only whether it is: the owner-facing fix is different in every one of them. `Invalid` means

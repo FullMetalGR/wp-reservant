@@ -13,10 +13,10 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * AGENTS.md section 7's two documented but previously unapplied filters:
+ * The two documented but previously unapplied filters:
  * `reservant/chain/candidates` and `reservant/availability/slots`. Both must fire from
  * `AvailabilityQuery::appointmentStarts()` regardless of `$ignoreWindow`, because
- * `AvailabilityController` (public) and `AvailabilityAdminController` (AGENTS.md Task 10) call
+ * `AvailabilityController` (public) and `AvailabilityAdminController` (admin) call
  * that one method with different values of that flag and nothing else - a filter reaching only
  * one of them would let an integrator restrict public availability while leaving the admin
  * booking drawer wide open.

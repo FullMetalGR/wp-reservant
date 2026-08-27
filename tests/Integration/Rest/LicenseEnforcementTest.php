@@ -17,9 +17,12 @@ use Reservant\Tests\Integration\ReservantTestCase;
 /**
  * What a lapsed license actually costs a site, and - far more important - what it does not.
  *
- * The policy (AGENTS.md section 5, "License enforcement") is deliberately narrow: an unlicensed
- * site loses configuration WRITES and nothing else. It keeps every read, the whole public booking
- * surface, and the entire admin booking lifecycle. The last of those is the one worth a test of its
+ * The enforcement policy is deliberately narrow: an unlicensed
+ * site loses configuration WRITES and nothing else ON THIS AXIS. It keeps every read, the whole
+ * public booking surface, and the entire admin booking lifecycle. The second axis is
+ * entitlements, which decide whether a feature exists rather than whether it may be written to;
+ * `test_a_site_entitled_to_nothing_does_not_have_the_feature_owned_routes_at_all` below holds that
+ * line and says why the matrices here name fewer routes than they once did. The last of those is the one worth a test of its
  * own rather than a line in a matrix: `awaiting_approval` bookings sit on a TTL that `ExpireHolds`
  * reclaims, so a frozen approval queue would not merely inconvenience the owner - real customers
  * would be turned away by somebody's unpaid invoice, silently, while the owner watched. This class
@@ -281,19 +284,8 @@ final class LicenseEnforcementTest extends ReservantTestCase {
 			array( 'POST', '/reservant/v1/admin/services' ),
 			array( 'PUT', '/reservant/v1/admin/services/' . $this->cutId ),
 			array( 'DELETE', '/reservant/v1/admin/services/' . $this->cutId ),
-			array( 'POST', '/reservant/v1/admin/resources' ),
-			array( 'PUT', '/reservant/v1/admin/resources/' . $this->staffA ),
-			array( 'DELETE', '/reservant/v1/admin/resources/' . $this->staffA ),
-			array( 'POST', '/reservant/v1/admin/resources/' . $this->staffA . '/exceptions' ),
-			array( 'DELETE', '/reservant/v1/admin/resources/' . $this->staffA . '/exceptions' ),
 			array( 'POST', '/reservant/v1/admin/exceptions' ),
 			array( 'DELETE', '/reservant/v1/admin/exceptions' ),
-			array( 'POST', '/reservant/v1/admin/occurrences' ),
-			array( 'PUT', '/reservant/v1/admin/occurrences/1' ),
-			array( 'DELETE', '/reservant/v1/admin/occurrences/1' ),
-			array( 'POST', '/reservant/v1/admin/seat-maps' ),
-			array( 'PUT', '/reservant/v1/admin/seat-maps/1' ),
-			array( 'DELETE', '/reservant/v1/admin/seat-maps/1' ),
 			array( 'PUT', '/reservant/v1/admin/settings' ),
 		);
 
@@ -304,6 +296,62 @@ final class LicenseEnforcementTest extends ReservantTestCase {
 			/** @var array<string, mixed> $body */
 			$body = $response->get_data();
 			self::assertSame( 'reservant_license_required', $body['code'], $label );
+		}
+	}
+
+	/**
+	 * The eight routes a site is not refused, because it does not have them.
+	 *
+	 * Both matrices in this class used to name these. They were not dropped to make a failing test
+	 * pass - they moved here, because under packaging they stopped being the same
+	 * KIND of fact. Licence state and entitlements are two axes: state gates configuration WRITES,
+	 * which is what the 403 above is, while entitlements decide whether a feature EXISTS at all.
+	 * This case asks the second question, so it says so with `entitledTo( array() )` rather than
+	 * leaning on the site being unlicensed - a real unlicensed site does hold `Entitlements::none()`,
+	 * but reading one axis off the other is exactly the collapse the two-axis rule forbids.
+	 *
+	 * The two refusals say different things and both are wanted. `license_required` says pay the
+	 * invoice and points at the screen that takes the key; `rest_no_route` says this site never
+	 * bought that, which is not a billing problem and has no remedy on the settings screen.
+	 *
+	 * Nothing here weakens what this class exists to protect. The way back is `/admin/license` and
+	 * `GET /admin/settings`, neither of which any feature owns, and both of which are still asserted
+	 * above on a site with no key at all.
+	 *
+	 * `GET /admin/resources` is deliberately not in this matrix: the listing is floor
+	 * (owned by VERB rather than by path), because a lapsed site's bookings still name its
+	 * staff rows. `AdminRouteGatingTest` asserts that read survives this same empty set.
+	 */
+	public function test_a_site_entitled_to_nothing_does_not_have_the_feature_owned_routes_at_all(): void {
+		$this->asAdmin();
+		$this->entitledTo( array() );
+
+		$owned = array(
+			array( 'POST', '/reservant/v1/admin/resources' ),
+			array( 'GET', '/reservant/v1/admin/resources/' . $this->staffA ),
+			array( 'PUT', '/reservant/v1/admin/resources/' . $this->staffA ),
+			array( 'DELETE', '/reservant/v1/admin/resources/' . $this->staffA ),
+			array( 'POST', '/reservant/v1/admin/resources/' . $this->staffA . '/exceptions' ),
+			array( 'DELETE', '/reservant/v1/admin/resources/' . $this->staffA . '/exceptions' ),
+			array( 'GET', '/reservant/v1/admin/occurrences' ),
+			array( 'POST', '/reservant/v1/admin/occurrences' ),
+			array( 'POST', '/reservant/v1/admin/occurrences/batch' ),
+			array( 'PUT', '/reservant/v1/admin/occurrences/1' ),
+			array( 'DELETE', '/reservant/v1/admin/occurrences/1' ),
+			array( 'GET', '/reservant/v1/admin/seat-maps' ),
+			array( 'POST', '/reservant/v1/admin/seat-maps' ),
+			array( 'GET', '/reservant/v1/admin/seat-maps/1' ),
+			array( 'PUT', '/reservant/v1/admin/seat-maps/1' ),
+			array( 'DELETE', '/reservant/v1/admin/seat-maps/1' ),
+		);
+
+		foreach ( $owned as list( $method, $route ) ) {
+			$response = $this->send( $method, $route, array( 'name' => 'Anything' ) );
+			$label    = $method . ' ' . $route;
+			self::assertSame( 404, $response->get_status(), $label . ': ' . $this->json( $response ) );
+			/** @var array<string, mixed> $body */
+			$body = $response->get_data();
+			self::assertSame( 'rest_no_route', $body['code'], $label );
 		}
 	}
 
@@ -381,11 +429,7 @@ final class LicenseEnforcementTest extends ReservantTestCase {
 			'/reservant/v1/admin/settings'                    => array(),
 			'/reservant/v1/admin/services'                    => array(),
 			'/reservant/v1/admin/services/' . $this->cutId    => array(),
-			'/reservant/v1/admin/resources'                   => array(),
-			'/reservant/v1/admin/resources/' . $this->staffA  => array(),
 			'/reservant/v1/admin/exceptions'                  => array(),
-			'/reservant/v1/admin/seat-maps'                   => array(),
-			'/reservant/v1/admin/occurrences'                 => array( 'service_id' => $this->approvalServiceId ),
 			'/reservant/v1/admin/bookings'                    => array(),
 			'/reservant/v1/admin/calendar'                    => array(
 				'from' => $this->utc( 0 )->format( 'Y-m-d' ),

@@ -68,6 +68,11 @@
  *   a conflict is a normal outcome that must never cost a retype.
  * - A `data-staff` preselection rides along only onto a service that lists that resource -
  *   stamped onto any other pick, the server would refuse a pairing the visitor never chose.
+ * - A preselected SERVICE the catalog's first answer does not list is no preselection at all:
+ *   the flow falls back to the service step and Back behaves as if the mount had named
+ *   nothing. The dead id may be a deactivated, deleted or unentitled service; the
+ *   widget cannot tell which and the visitor is told none of it - they simply get whatever the
+ *   site still sells. The judge-once effect below owns the full reasoning.
  * - A step change the VISITOR caused moves focus to the flow container (`tabIndex={-1}`, the
  *   standard route-change landing spot): submitting a step otherwise leaves focus on a button
  *   that no longer exists, and a screen reader user never hears that anything changed. The
@@ -78,7 +83,7 @@
  *   default, and a network response must never scroll the page or steal focus from whatever
  *   the visitor was doing. The initial mount never steals focus from the page either.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { __ } from '@wordpress/i18n';
 import { QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -87,6 +92,7 @@ import {
 	errorMessage,
 	parseUtc,
 	siteNow,
+	useClaimPrune,
 	utcToSite,
 	ymd,
 } from '../shared';
@@ -96,6 +102,7 @@ import {
 	useAvailability,
 	useConfirm,
 	useCreateHold,
+	useOccurrenceSeats,
 	useReleaseHold,
 	useServices,
 	type ManageCredentials,
@@ -106,6 +113,7 @@ import type {
 	HeldBooking,
 	HoldInput,
 	OccurrenceOption,
+	OccurrenceSeats,
 	PublicService,
 	SlotStart,
 } from './api/types';
@@ -118,6 +126,7 @@ import { HoldCountdown } from './components/HoldCountdown';
 import { NoticeRegion, noticeOf } from './components/Notice';
 import type { Notice } from './components/Notice';
 import { OccurrencePicker } from './components/OccurrencePicker';
+import { SeatPicker } from './components/SeatPicker';
 import { Outcome } from './components/Outcome';
 import { ReviewStep } from './components/ReviewStep';
 import { ServicePicker } from './components/ServicePicker';
@@ -203,25 +212,123 @@ function expiryOf( held: HeldBooking | null ): Date | null {
 		: null;
 }
 
+/** A pick moves to details unless it is a mapped event's occurrence - only HALF of the when answer there. */
+function pickAdvances( picked: OccurrenceOption | null, seatMapped: boolean ): boolean {
+	return null === picked || ! seatMapped;
+}
+
+/**
+ * The judge-once preselection check, extracted whole: a preselected service the catalog's first
+ * answer does not list is NO preselection (deactivated, deleted, or its module lapsed - the
+ * widget cannot tell which), and `onVoid` sends the flow back to the service step. Judged
+ * exactly once, on the first catalog answer, because judging every answer would let a focus
+ * refetch yank a visitor off the review step mid-journey.
+ */
+function usePreselectionJudge(
+	catalog: PublicService[] | undefined,
+	serviceId: number | null,
+	onVoid: () => void
+): void {
+	const judged = useRef( false );
+	useEffect( () => {
+		if ( judged.current || undefined === catalog ) {
+			return;
+		}
+		judged.current = true;
+		if ( null !== serviceId && ! catalog.some( ( service ) => service.id === serviceId ) ) {
+			onVoid();
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- judge-once by design; onVoid is stable enough for a ref-guarded single call.
+	}, [ catalog, serviceId ] );
+}
+
+/**
+ * Focus follows the VISITOR, never the state machine: every visitor-initiated transition goes
+ * through `moveTo()`, which arms the ref the effect consumes to land focus on the flow
+ * container; a machine-caused `setStep` leaves it unarmed and moves nothing. The Flow header's
+ * focus bullet owns the full reasoning.
+ */
+function useVisitorFocus(
+	step: Step,
+	setStep: ( next: Step ) => void
+): { flowRef: MutableRefObject< HTMLDivElement | null >; moveTo: ( next: Step ) => void } {
+	const flowRef = useRef< HTMLDivElement | null >( null );
+	const visitorMoved = useRef( false );
+	const moveTo = ( next: Step ): void => {
+		visitorMoved.current = true;
+		setStep( next );
+	};
+	useEffect( () => {
+		if ( ! visitorMoved.current ) {
+			return;
+		}
+		visitorMoved.current = false;
+		flowRef.current?.focus();
+	}, [ step ] );
+	return { flowRef, moveTo };
+}
+
+/**
+ * What a hold 409 sends back to be re-chosen. A seat race keeps the OCCURRENCE: the visitor's
+ * choice of day survives, the 409's invalidation redraws its grid, and the prune effect clears
+ * the picks that died - only the seats are re-chosen. An open event's conflict clears the
+ * occurrence exactly as before: capacity is per occurrence, and re-offering it unchanged would invite
+ * the identical refusal.
+ */
+function conflictResets( seatMapped: boolean, clearPicks: () => void, clearOccurrence: () => void ): void {
+	if ( seatMapped ) {
+		clearPicks();
+		return;
+	}
+	clearOccurrence();
+}
+
+/**
+ * The credentials to release an abandoned hold with, or null when there is nothing the visitor
+ * may release: no hold, or one already past its deadline. An EXPIRED hold is the sweeper's,
+ * never released client-side - the split is on the DEADLINE, not on which control the visitor
+ * pressed.
+ */
+function releasableHold( held: HeldBooking | null, expired: boolean, expiresAt: Date | null ): ManageCredentials | null {
+	if ( null === held || expired || ( null !== expiresAt && expiresAt.getTime() <= Date.now() ) ) {
+		return null;
+	}
+	return { uuid: held.uuid, token: held.manage_token };
+}
+
 function startsOnDay( starts: SlotStart[], day: string, timezone: string ): SlotStart[] {
 	return starts.filter( ( start ) => ymd( utcToSite( start.utc, timezone ) ) === day );
 }
 
 /**
  * Exactly one of `appointment` or `event`, straight off which kind of pick exists. No
- * `same_staff`: `HoldInput` leaves it optional and both server paths default it false.
+ * `same_staff`: `HoldInput` leaves it optional and both server paths default it false. A
+ * seat-mapped pick states its own count through `seat_ids` - never `seatsText`, which belongs
+ * to open seating alone; and a mapped pick with NO seats is no input at all, the same
+ * null-guard the missing-slot case gets.
  */
 function buildHoldInput(
 	customer: HoldInput[ 'customer' ],
 	chosen: SlotStart | null,
 	occurrence: OccurrenceOption | null,
 	segments: Segment[],
-	seatsText: string
+	seatsText: string,
+	pickedSeats: number[],
+	seatMapped: boolean
 ): HoldInput | null {
 	if ( null !== chosen ) {
 		return {
 			customer,
 			appointment: { start_utc: chosen.utc, segments: toChainItems( segments ) },
+		};
+	}
+	if ( null !== occurrence && seatMapped ) {
+		if ( 0 === pickedSeats.length ) {
+			return null;
+		}
+		return {
+			customer,
+			event: { occurrence_id: occurrence.id, seats: pickedSeats.length, seat_ids: pickedSeats },
 		};
 	}
 	if ( null !== occurrence ) {
@@ -231,6 +338,54 @@ function buildHoldInput(
 		};
 	}
 	return null;
+}
+
+interface SeatSelection {
+	/** The chosen event's catalog row - also the review total's base-price authority. */
+	service: PublicService | undefined;
+	seatMapped: boolean;
+	picked: number[];
+	setPicked: ( picked: number[] ) => void;
+	seatsPending: boolean;
+	seatsError: Error | null;
+	seatsData: OccurrenceSeats | undefined;
+	basePriceMinor: number;
+	currency: string;
+}
+
+/**
+ * The seat leg's whole state, off the catalog's own row for the chosen event: whether a grid
+ * exists at all, what an unzoned seat sells at (the seats endpoint resolves ZONES only), the
+ * picks, and the grid read itself. The prune lives here too: a redrawn grid may report seats
+ * claimed since they were picked (another visitor's hold, a lost `seat_taken` race whose 409
+ * invalidated the query), and a doomed pick must never travel forward - the claimed seats now
+ * render disabled, which is the "say so".
+ */
+function useSeatSelection(
+	catalog: PublicService[] | undefined,
+	segments: Segment[],
+	occurrence: OccurrenceOption | null
+): SeatSelection {
+	const service = catalog?.find( ( row ) => row.id === segments[ 0 ]?.serviceId );
+	const seatMapped = 'event' === service?.type && true === service.seat_mapped;
+	const query = useOccurrenceSeats( seatMapped && null !== occurrence ? occurrence.id : null );
+	const [ picked, setPicked ] = useState< number[] >( [] );
+
+	useClaimPrune( query.data?.claimed, ( claimed ) =>
+		setPicked( ( current ) => current.filter( ( id ) => ! claimed.includes( id ) ) )
+	);
+
+	return {
+		service,
+		seatMapped,
+		picked,
+		setPicked,
+		seatsPending: query.isLoading,
+		seatsError: query.error,
+		seatsData: query.data,
+		basePriceMinor: service?.price_minor ?? 0,
+		currency: service?.currency ?? 'EUR',
+	};
 }
 
 interface HoldActions {
@@ -448,12 +603,23 @@ interface WhenStepProps {
 	onSeatsText: ( raw: string ) => void;
 	onSlot: ( start: SlotStart ) => void;
 	onOccurrence: ( occurrence: OccurrenceOption ) => void;
+	/** Whether the chosen event sells by seat - the event leg hides its places count then. */
+	seatMapped: boolean;
+	occurrence: OccurrenceOption | null;
+	/**
+	 * The seat leg a chosen occurrence reveals, mapped events only - rendered by the FLOW, where the
+	 * seat selection lives, and handed down as a slot (the admin wizard's `EventWhenStep`
+	 * composition): the pick is half of this step's answer, so it renders here, but its state
+	 * was never this step's to hold.
+	 */
+	children?: React.ReactNode;
 }
 
 /**
  * The when step, branched on the RESPONSE union: feasible starts render a date strip plus the
- * chosen day's slots; occurrences render the event's fixed list plus an open-seating places
- * count. `remaining` stays advisory either way - the hold is the only authority.
+ * chosen day's slots; occurrences render the event's fixed list - plus an open-seating places
+ * count, OR, on a seat-mapped event, the seat leg the flow slots in as `children`.
+ * `remaining` stays advisory either way - the hold is the only authority.
  */
 function WhenStep( {
 	conflict,
@@ -468,8 +634,10 @@ function WhenStep( {
 	onSeatsText,
 	onSlot,
 	onOccurrence,
+	seatMapped,
+	occurrence,
+	children,
 }: WhenStepProps ): JSX.Element {
-	const seatsId = useId();
 	// The primary notice: the 409 sentence when there is one (always polite - a conflict is a
 	// normal outcome), else a DESTRUCTIVE query failure through noticeOf (polite for a 4xx, an
 	// alert only for network/5xx) - destructive meaning there is no data at all to show.
@@ -519,23 +687,110 @@ function WhenStep( {
 						) }
 					</>
 				) : (
-					<>
-						<div className="reservant-flow__seats">
-							<label htmlFor={ seatsId }>
-								{ __( 'Number of places', 'reservant' ) }
-							</label>
-							<input
-								id={ seatsId }
-								type="number"
-								inputMode="numeric"
-								min={ 1 }
-								value={ seatsText }
-								onChange={ ( event ) => onSeatsText( event.target.value ) }
-							/>
-						</div>
-						<OccurrencePicker occurrences={ data.occurrences } onSelect={ onOccurrence } />
-					</>
+					<EventLeg
+						occurrences={ data.occurrences }
+						seatsText={ seatsText }
+						onSeatsText={ onSeatsText }
+						onOccurrence={ onOccurrence }
+						seatMapped={ seatMapped }
+						occurrence={ occurrence }
+					>
+						{ children }
+					</EventLeg>
 				) ) }
+		</>
+	);
+}
+
+interface EventLegProps {
+	occurrences: OccurrenceOption[];
+	seatsText: string;
+	onSeatsText: ( raw: string ) => void;
+	onOccurrence: ( occurrence: OccurrenceOption ) => void;
+	seatMapped: boolean;
+	occurrence: OccurrenceOption | null;
+	/** The flow's seat leg slot - see `WhenStepProps['children']`. */
+	children?: React.ReactNode;
+}
+
+/**
+ * The when step's event half: the occurrences, and either an open-seating places count or - on a
+ * seat-mapped event - the seat leg the flow slotted in below the list. The chosen occurrence
+ * stays `aria-pressed` only where the list remains on screen beside its grid.
+ */
+function EventLeg( {
+	occurrences,
+	seatsText,
+	onSeatsText,
+	onOccurrence,
+	seatMapped,
+	occurrence,
+	children,
+}: EventLegProps ): JSX.Element {
+	const seatsId = useId();
+	return (
+		<>
+			{ ! seatMapped && (
+				<div className="reservant-flow__seats">
+					<label htmlFor={ seatsId }>
+						{ __( 'Number of places', 'reservant' ) }
+					</label>
+					<input
+						id={ seatsId }
+						type="number"
+						inputMode="numeric"
+						min={ 1 }
+						value={ seatsText }
+						onChange={ ( event ) => onSeatsText( event.target.value ) }
+					/>
+				</div>
+			) }
+			<OccurrencePicker
+				occurrences={ occurrences }
+				onSelect={ onOccurrence }
+				selectedId={ seatMapped ? occurrence?.id ?? null : null }
+			/>
+			{ children }
+		</>
+	);
+}
+
+/**
+ * The revealed grid itself: loading and failure said in place, Continue barred until a seat is
+ * picked. The interface is the seat selection whole (`useSeatSelection`'s own return) plus the
+ * one continue - the leg renders in `Flow`, where that state lives, and rides into the when
+ * step as its `children` slot.
+ */
+function SeatGridLeg( { selection, onContinue }: { selection: SeatSelection; onContinue: () => void } ): JSX.Element {
+	return (
+		<>
+			{ selection.seatsPending && (
+				<p className="reservant-flow__status" role="status">
+					{ __( 'Loading the seat map...', 'reservant' ) }
+				</p>
+			) }
+			{ null !== selection.seatsError && undefined === selection.seatsData && (
+				<NoticeRegion classBase="reservant-flow" notice={ noticeOf( selection.seatsError ) } />
+			) }
+			{ undefined !== selection.seatsData && (
+				<>
+					<SeatPicker
+						data={ selection.seatsData }
+						basePriceMinor={ selection.basePriceMinor }
+						currency={ selection.currency }
+						picked={ selection.picked }
+						onChange={ selection.setPicked }
+					/>
+					<button
+						type="button"
+						className="reservant-flow__continue"
+						disabled={ 0 === selection.picked.length }
+						onClick={ onContinue }
+					>
+						{ __( 'Continue', 'reservant' ) }
+					</button>
+				</>
+			) }
 		</>
 	);
 }
@@ -721,6 +976,32 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 	const [ reviewNotice, setReviewNotice ] = useState< Notice | null >( null );
 	/** True while a refused confirm's booking re-read is in flight - Confirm stays disabled. */
 	const [ recovering, setRecovering ] = useState( false );
+	/** True once the catalog's first answer showed the mount's preselected service is not in it. */
+	const [ preselectionVoid, setPreselectionVoid ] = useState( false );
+
+	// A preselected service the catalog does not list is NO preselection: the mount otherwise
+	// skips the service step for an id nobody can book - deactivated, deleted, or its module
+	// lapsed - lands on a 404 reading "That booking is no
+	// longer available." on a page where nobody booked anything, and prevOf() gives no Back
+	// control. So the flow returns to the service step and whatever the site still sells, with
+	// the seeded segment cleared (a live segment would render the ChainBuilder over the
+	// picker). The judgment runs ONCE, on the
+	// catalog's first answer, because that is the deferred version of initialStep() consulting
+	// a catalog that does not exist yet at mount - and judging every answer would let a focus
+	// refetch yank a visitor off the review step mid-journey. Before that first answer the
+	// visitor cannot have advanced: availability 404s for a dead service, and the staff step
+	// waits on the same catalog. setStep, not moveTo - a network response moved the step, so
+	// focus stays wherever the visitor put it (the staff-step skip precedent).
+	usePreselectionJudge( catalog, config.serviceId, () => {
+		setPreselectionVoid( true );
+		setSegments( [] );
+		setStep( 'service' );
+	} );
+
+	// What the rest of the flow treats as the mount's wish. Only the service id is struck out:
+	// a data-staff preselect names a real person and already guards itself per pick through
+	// carriedPreselection.
+	const activeConfig = preselectionVoid ? { ...config, serviceId: null } : config;
 
 	const createHold = useCreateHold();
 	const confirm = useConfirm();
@@ -750,6 +1031,9 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 	const { from: fromDay, to: toDay } = availabilityWindow( today );
 	const availability = useAvailability( toChainItems( segments ), fromDay, toDay );
 
+	const seatLeg = useSeatSelection( catalog, segments, occurrence );
+	const { seatMapped } = seatLeg;
+
 	const expiresAt = useMemo( () => expiryOf( held ), [ held ] );
 
 	// Focus follows the VISITOR, never the state machine (the header's focus bullet): a step
@@ -761,31 +1045,28 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 	// directly, leaves it unarmed, and moves nothing - focus() scrolls by default, and a
 	// network response must never scroll the page or steal focus from whatever the visitor was
 	// doing. The unarmed initial mount never steals focus from the page either.
-	const flowRef = useRef< HTMLDivElement | null >( null );
-	const visitorMoved = useRef( false );
-	const moveTo = ( next: Step ): void => {
-		visitorMoved.current = true;
-		setStep( next );
-	};
-	useEffect( () => {
-		if ( ! visitorMoved.current ) {
-			return;
-		}
-		visitorMoved.current = false;
-		flowRef.current?.focus();
-	}, [ step ] );
+	const { flowRef, moveTo } = useVisitorFocus( step, setStep );
 
-	/** Both pick kinds land here: store the one that happened, clear the other, move to details. */
+	/**
+	 * Both pick kinds land here: store the one that happened, clear the other, move to details.
+	 * EXCEPT an occurrence of a seat-mapped event, whose pick is only HALF of the when answer
+	 * (`pickAdvances`): it stays on the when step and reveals the seat grid, and the grid's own
+	 * Continue is what moves on (`onSeatsContinue`). Re-picking an occurrence starts its seat
+	 * choice over.
+	 */
 	const handlePick = ( start: SlotStart | null, picked: OccurrenceOption | null ): void => {
 		setChosen( start );
 		setOccurrence( picked );
+		seatLeg.setPicked( [] );
 		setConflictNotice( null );
 		setDetailsNotice( null );
-		moveTo( 'details' );
+		if ( pickAdvances( picked, seatMapped ) ) {
+			moveTo( 'details' );
+		}
 	};
 
 	const handleDetails = ( submitted: HoldInput[ 'customer' ] ): void => {
-		const input = buildHoldInput( submitted, chosen, occurrence, segments, seatsText );
+		const input = buildHoldInput( submitted, chosen, occurrence, segments, seatsText, seatLeg.picked, seatMapped );
 		if ( null === input || holdBusy.current ) {
 			return;
 		}
@@ -808,7 +1089,7 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 			onConflict: ( sentence ) => {
 				setConflictNotice( sentence );
 				setChosen( null );
-				setOccurrence( null );
+				conflictResets( seatMapped, () => seatLeg.setPicked( [] ), () => setOccurrence( null ) );
 				moveTo( 'when' );
 			},
 			onRefusal: setDetailsNotice,
@@ -926,12 +1207,9 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 	 * a hung re-read would otherwise leave both stuck, and the next journey's confirm dead.
 	 */
 	const handleStartOver = (): void => {
-		if (
-			null !== held &&
-			! expired &&
-			( null === expiresAt || expiresAt.getTime() > Date.now() )
-		) {
-			release.mutate( { uuid: held.uuid, token: held.manage_token } );
+		const abandoned = releasableHold( held, expired, expiresAt );
+		if ( null !== abandoned ) {
+			release.mutate( abandoned );
 		}
 		recoveryTicket.current += 1;
 		setRecovering( false );
@@ -940,11 +1218,12 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 		setExpired( false );
 		setChosen( null );
 		setOccurrence( null );
+		seatLeg.setPicked( [] );
 		setReviewNotice( null );
 		moveTo( 'when' );
 	};
 
-	const prev = prevOf( step, config, segments, catalog );
+	const prev = prevOf( step, activeConfig, segments, catalog );
 
 	return (
 		<div ref={ flowRef } tabIndex={ -1 } className="reservant-flow" data-step={ step }>
@@ -982,7 +1261,19 @@ function Flow( { config, navigate }: FlowProps ): JSX.Element {
 					onSeatsText={ setSeatsText }
 					onSlot={ ( start ) => handlePick( start, null ) }
 					onOccurrence={ ( picked ) => handlePick( null, picked ) }
-				/>
+					seatMapped={ seatMapped }
+					occurrence={ occurrence }
+				>
+					{ seatMapped && null !== occurrence && (
+						<SeatGridLeg
+							selection={ seatLeg }
+							onContinue={ () => {
+								setDetailsNotice( null );
+								moveTo( 'details' );
+							} }
+						/>
+					) }
+				</WhenStep>
 			) }
 			{ 'details' === step && (
 				<>

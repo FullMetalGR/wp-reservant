@@ -19,7 +19,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * The hold endpoint is the only authority (AGENTS.md section 2.2 step 3, section 5): a request that never asked
+ * The hold endpoint is the only authority: a request that never asked
  * the advisory availability endpoint must still be refused when it lands off-grid, outside working
  * hours, inside the lead window, past the horizon, on inactive rows, or on a seat that is not one.
  */
@@ -233,12 +233,10 @@ final class HoldBookingValidationTest extends ReservantTestCase {
 		$event    = $this->gridEvent( $mapId );
 
 		$this->assertConflict( 'bad_seat', fn () => $this->holdEvent( $event, 1, array( 999999 ) ) );
-		$this->assertConflict( 'bad_seat', fn () => $this->holdEvent( $event, 1, array( $seats['aisle'] ) ) );
 		// A real seat, but on somebody else's map.
 		$this->assertConflict( 'bad_seat', fn () => $this->holdEvent( $event, 1, array( $this->seatIds( $otherMap )['seats'][0] ) ) );
-		// A grid booking names every seat it takes - a seat map and plain capacity never mix.
-		$this->assertConflict( 'bad_seat', fn () => $this->holdEvent( $event, 1 ) );
-		$this->assertConflict( 'bad_seat', fn () => $this->holdEvent( $event, 2 ) );
+		// A grid request naming NO seats is not refused any more: the house assigns them -
+		// HoldBookingSeatAssignmentTest owns that behaviour.
 
 		$booking = $this->holdEvent( $event, 1, array( $seats['seats'][0] ) );
 		self::assertSame( 'pending', $booking['status'] );
@@ -286,43 +284,33 @@ final class HoldBookingValidationTest extends ReservantTestCase {
 		);
 	}
 
-	/** Rows A-B, two seats each, an aisle after A1. @return int seat_map_id */
+	/** Rows A-B, two seats each, split by a gap column after A1 (an aisle is an absent tile). @return int seat_map_id */
 	private function seatMap(): int {
 		global $wpdb;
-		$wpdb->insert( $wpdb->prefix . 'reservant_seat_maps', array( 'name' => 'Hall', 'spec' => 'rows A-B, 2 per row, aisle after 1' ) );
+		$wpdb->insert( $wpdb->prefix . 'reservant_seat_maps', array( 'name' => 'Hall', 'grid_rows' => 2, 'grid_cols' => 3 ) );
 		$mapId = (int) $wpdb->insert_id;
 		$cells = array(
-			array( 'A', 'A1', 0, 0, 'seat' ),
-			array( 'A', '', 0, 1, 'aisle' ),
-			array( 'A', 'A2', 0, 2, 'seat' ),
-			array( 'B', 'B1', 1, 0, 'seat' ),
-			array( 'B', 'B2', 1, 1, 'seat' ),
+			array( 'A1', 0, 0 ),
+			array( 'A2', 0, 2 ),
+			array( 'B1', 1, 0 ),
+			array( 'B2', 1, 1 ),
 		);
 		foreach ( $cells as $cell ) {
 			$wpdb->insert(
 				$wpdb->prefix . 'reservant_seats',
-				array( 'seat_map_id' => $mapId, 'row_label' => $cell[0], 'seat_label' => $cell[1], 'sort_row' => $cell[2], 'sort_col' => $cell[3], 'kind' => $cell[4] )
+				array( 'seat_map_id' => $mapId, 'seat_label' => $cell[0], 'named' => 0, 'sort_row' => $cell[1], 'sort_col' => $cell[2], 'zone_id' => null )
 			);
 		}
 		return $mapId;
 	}
 
-	/** @return array{seats: list<int>, aisle: int} */
+	/** @return array{seats: list<int>} */
 	private function seatIds( int $mapId ): array {
 		global $wpdb;
-		$rows = $wpdb->get_results(
-			$wpdb->prepare( "SELECT id, kind FROM {$wpdb->prefix}reservant_seats WHERE seat_map_id = %d ORDER BY id ASC", $mapId ), // phpcs:ignore WordPress.DB.PreparedSQL
-			ARRAY_A
+		$ids = $wpdb->get_col(
+			$wpdb->prepare( "SELECT id FROM {$wpdb->prefix}reservant_seats WHERE seat_map_id = %d ORDER BY id ASC", $mapId ) // phpcs:ignore WordPress.DB.PreparedSQL
 		);
-		$out = array( 'seats' => array(), 'aisle' => 0 );
-		foreach ( $rows as $row ) {
-			if ( 'seat' === $row['kind'] ) {
-				$out['seats'][] = (int) $row['id'];
-			} else {
-				$out['aisle'] = (int) $row['id'];
-			}
-		}
-		return $out;
+		return array( 'seats' => array_map( 'intval', $ids ) );
 	}
 
 	/** An occurrence of a grid event service. @return int occurrence_id */

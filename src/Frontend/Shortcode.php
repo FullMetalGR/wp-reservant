@@ -45,7 +45,7 @@ final class Shortcode {
 	/**
 	 * Maps the shortcode's attributes onto the shared renderer. Unset attributes still reach it
 	 * as empty strings: the bundle's readers collapse '' to "nothing preselected", and a fixed
-	 * attribute set keeps the markup byte-stable for the Task 9 block-vs-shortcode comparison.
+	 * attribute set keeps the markup byte-stable for the block-vs-shortcode comparison.
 	 * No appearance arguments: the shortcode has no appearance surface (that is the block's
 	 * panel), so the stylesheet defaults on `.reservant-widget` apply untouched.
 	 *

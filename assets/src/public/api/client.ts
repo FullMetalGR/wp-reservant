@@ -5,6 +5,7 @@ import type {
 	ChainItem,
 	HeldBooking,
 	HoldInput,
+	OccurrenceSeats,
 	PublicService,
 	RescheduleTarget,
 	WidgetBootstrap,
@@ -89,6 +90,11 @@ export function fetchServices(): Promise< PublicService[] > {
 export function fetchAvailability( items: ChainItem[], from: string, to: string ): Promise< AvailabilityResponse > {
 	const query = new URLSearchParams( { items: JSON.stringify( items ), from, to } );
 	return request< AvailabilityResponse >( `/availability?${ query.toString() }` );
+}
+
+/** `GET /occurrences/{id}/seats` - the seat picker's grid, zones price-resolved server-side. */
+export function fetchOccurrenceSeats( occurrenceId: number ): Promise< OccurrenceSeats > {
+	return request< OccurrenceSeats >( `/occurrences/${ occurrenceId }/seats` );
 }
 
 /**

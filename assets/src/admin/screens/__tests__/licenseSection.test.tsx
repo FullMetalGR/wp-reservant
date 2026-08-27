@@ -71,8 +71,12 @@ function settingsFixture(): SettingsPayload {
  * `null` is the deliberate second case and NOT "unlicensed": `Admin\AdminPage::license()` answers
  * null when a `reservant/license_manager` threw while the page rendered, and the screen has to fall
  * back to `GET /admin/license` rather than draw an unlicensed site that is licensed.
+ *
+ * The formats are optional and usually omitted - `siteFormats()` then falls back to WordPress's
+ * shipped defaults, which none of the state-sentence suites read. Only the timestamps suite at
+ * the bottom passes a pair, because the faces it asserts are exactly what the pair decides.
  */
-function stubBoot( license: LicenseStatus | null ): void {
+function stubBoot( license: LicenseStatus | null, dateFormat?: string, timeFormat?: string ): void {
 	( window as { reservantAdmin?: unknown } ).reservantAdmin = {
 		restRoot: 'https://salon.example/wp-json/',
 		nonce: 'nonce',
@@ -81,6 +85,8 @@ function stubBoot( license: LicenseStatus | null ): void {
 		timezone: 'UTC',
 		granularityMin: 5,
 		emailChoices: [ { key: 'booking_confirmed', label: 'Customer: your booking is confirmed' } ],
+		dateFormat,
+		timeFormat,
 		license,
 	};
 }
@@ -119,11 +125,14 @@ function stubApi( routes: LicenseRoutes ): void {
 }
 
 /**
- * Every query is scoped to the rendered container rather than `screen`, because
- * `@wordpress/components`' `Notice` mirrors its own text into `@wordpress/a11y`'s live region on
- * `document.body` - so every sentence here legitimately appears twice in the document, and an
- * unscoped `getByText` finds both. The `Modal` is the deliberate exception: it portals to
- * `document.body`, so its own queries go through `screen`.
+ * Every query is scoped to the rendered container rather than `screen`.
+ *
+ * It used to be forced: `@wordpress/components`' `Notice` mirrored its own text into
+ * `@wordpress/a11y`'s live region on `document.body`, so every sentence appeared twice in the
+ * document and an unscoped `getByText` matched both. Reservant's own `Notice` announces through
+ * `role` on the one element it renders and duplicates nothing, so the scoping is no longer load
+ * bearing - it is kept because a query that can only match the subtree under test is the stricter
+ * assertion, and because the toast queue does still render outside this container.
  */
 function renderScreen( ui: ReactElement ): HTMLElement {
 	const queryClient = new QueryClient( { defaultOptions: { queries: { retry: false }, mutations: { retry: false } } } );
@@ -203,8 +212,8 @@ describe( 'SettingsScreen license section - each state says its own thing', () =
 /**
  * The single most expensive thing this screen could get wrong is implying the site has stopped
  * working. It has not: an unlicensed site loses configuration WRITES and nothing else - every
- * public route, every read and the whole admin booking lifecycle stay open (AGENTS.md section 5,
- * `AdminGuard::configureSite()`). An owner who believes their bookings are down at 9am on a
+ * public route, every read and the whole admin booking lifecycle stay open
+ * (`AdminGuard::configureSite()`). An owner who believes their bookings are down at 9am on a
  * Saturday will do something drastic about it.
  */
 describe( 'SettingsScreen license section - what is actually frozen', () => {
@@ -445,4 +454,30 @@ describe( 'SettingsScreen license section - the key never stays on screen', () =
 		expect( within( container ).getByLabelText( 'License key' ) ).toHaveValue( '' );
 		expect( container.textContent ).not.toContain( PLAINTEXT_KEY );
 	} );
+} );
+
+describe( 'SettingsScreen license section - the fact timestamps', () => {
+	beforeEach( () => {
+		mockedApiFetch.mockReset();
+		stubApi( { get: licenseFixture() } );
+	} );
+
+	it.each( [
+		[ 'd/m/Y', 'H:i', '19/08/2026 08:30 (site time)' ],
+		[ 'F j, Y', 'g:i a', 'August 19, 2026 8:30 am (site time)' ],
+	] )(
+		'renders Last checked as %s %s says, keeping the "(site time)" annotation',
+		async ( dateFormat, timeFormat, expected ) => {
+			stubBoot( licenseFixture(), dateFormat, timeFormat );
+
+			const container = renderScreen( <SettingsScreen /> );
+
+			// The fixture's `last_checked_at` is `2026-08-19 08:30:00` UTC and the bootstrap timezone
+			// is UTC, so the digits pass through untouched and what these faces prove is the
+			// formatting: the site's own formats and no seconds, where `toLocaleString()` rendered
+			// whatever the RUNNER's locale felt like, seconds included.
+			expect( await within( container ).findByText( expected ) ).toBeInTheDocument();
+			expect( within( container ).queryByText( /2026-08-19 08:30:00/ ) ).not.toBeInTheDocument();
+		}
+	);
 } );

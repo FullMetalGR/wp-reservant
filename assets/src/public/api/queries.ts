@@ -6,18 +6,28 @@ import {
 	type UseMutationResult,
 	type UseQueryResult,
 } from '@tanstack/react-query';
-import { ApiError } from '../../shared';
+import { ApiError, OCCURRENCE_SEATS_KEY } from '../../shared';
 import {
 	cancelBooking,
 	confirmBooking,
 	createHold,
 	fetchAvailability,
 	fetchBooking,
+	fetchOccurrenceSeats,
 	fetchServices,
 	releaseHold,
 	rescheduleBooking,
 } from './client';
-import type { AvailabilityResponse, Booking, ChainItem, HeldBooking, HoldInput, PublicService, RescheduleTarget } from './types';
+import type {
+	AvailabilityResponse,
+	Booking,
+	ChainItem,
+	HeldBooking,
+	HoldInput,
+	OccurrenceSeats,
+	PublicService,
+	RescheduleTarget,
+} from './types';
 
 export function useServices(): UseQueryResult< PublicService[], Error > {
 	return useQuery( {
@@ -55,6 +65,21 @@ export function useAvailability( items: ChainItem[], from: string, to: string ):
 }
 
 /**
+ * The seat grid for one occurrence of a seat-mapped event. Enabled only once an occurrence is
+ * chosen, and as staleness-intolerant as availability itself, for the same reason: `claimed` is
+ * live contention, and a stale grid offers a seat whose hold is a guaranteed 409. The hold's
+ * `seat_taken` recovery invalidates this key to redraw the room.
+ */
+export function useOccurrenceSeats( occurrenceId: number | null ): UseQueryResult< OccurrenceSeats, Error > {
+	return useQuery( {
+		queryKey: [ OCCURRENCE_SEATS_KEY, occurrenceId ],
+		queryFn: () => fetchOccurrenceSeats( occurrenceId ?? 0 ),
+		enabled: null !== occurrenceId,
+		staleTime: 0,
+	} );
+}
+
+/**
  * On a `409` - and only a `409` - every cached availability read is invalidated: a conflict is
  * the server saying the offer this widget rendered is already stale, so the slot list refreshes
  * for the retry (the design's "a vanished slot is normal, not exceptional"). A 429 or a
@@ -67,6 +92,10 @@ export function useAvailability( items: ChainItem[], from: string, to: string ):
 function invalidateAvailabilityOnConflict( queryClient: QueryClient, error: Error ): void {
 	if ( error instanceof ApiError && 409 === error.status ) {
 		void queryClient.invalidateQueries( { queryKey: [ 'availability' ] } );
+		// The seat grid is the same kind of rendered offer: a `seat_taken` (or any seat-race
+		// conflict) means the room on screen is stale, and the redraw is what marks the lost
+		// seats claimed and prunes them from the visitor's picks.
+		void queryClient.invalidateQueries( { queryKey: [ OCCURRENCE_SEATS_KEY ] } );
 	}
 }
 

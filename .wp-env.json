@@ -5,7 +5,8 @@
     "https://downloads.wordpress.org/plugin/woocommerce.11.0.1.zip"
   ],
   "config": {
-    "WP_DEBUG": true
+    "WP_DEBUG": true,
+    "RESERVANT_LICENSE_DEV": true
   },
   "lifecycleScripts": {
     "afterStart": "npx wp-env run cli wp rewrite structure '/%postname%/' --hard && npx wp-env run cli wp eval '( new Reservant\\Licensing\\LocalKeyLicense( true ) )->activate( \"reservant-local-dev\", new DateTimeImmutable( \"now\", new DateTimeZone( \"UTC\" ) ) );'"

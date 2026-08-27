@@ -15,7 +15,7 @@ use Reservant\Application\HoldBooking;
 use Reservant\Application\MarkBookingOutcome;
 use Reservant\Application\RejectBooking;
 use Reservant\Domain\Availability\AvailabilityRule;
-use Reservant\Domain\Seating\SeatMapSpec;
+use Reservant\Domain\Seating\SeatMapLayout;
 use Reservant\Infrastructure\Db\AvailabilityRepository;
 use Reservant\Infrastructure\Db\BookingRepository;
 use Reservant\Infrastructure\Db\OccurrenceRepository;
@@ -25,7 +25,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * ApproveBooking / RejectBooking / MarkBookingOutcome (AGENTS.md "Approval queue").
+ * The approval queue: ApproveBooking / RejectBooking / MarkBookingOutcome.
  */
 final class ApprovalTest extends ReservantTestCase {
 
@@ -239,15 +239,27 @@ final class ApprovalTest extends ReservantTestCase {
 		$occurrences = new OccurrenceRepository( $GLOBALS['wpdb'] );
 		$services    = new ServiceRepository( $GLOBALS['wpdb'] );
 
-		$spec    = 'rows A-B, 4 per row';
-		$mapId   = $seatMaps->insert( 'Hall', $spec );
-		$seatIds = array();
-		$cells   = SeatMapSpec::parse( $spec )->seats();
-		foreach ( $seatMaps->insertSeats( $mapId, $cells ) as $index => $seatId ) {
-			if ( 'seat' === $cells[ $index ]->kind ) {
-				$seatIds[] = $seatId;
+		$cells = array();
+		for ( $row = 0; $row < 2; $row++ ) {
+			for ( $col = 0; $col < 4; $col++ ) {
+				$cells[] = array(
+					'row' => $row,
+					'col' => $col,
+				);
 			}
 		}
+		$layout  = SeatMapLayout::fromPayload(
+			array(
+				'grid'  => array(
+					'rows' => 2,
+					'cols' => 4,
+				),
+				'zones' => array(),
+				'seats' => $cells,
+			)
+		);
+		$mapId   = $seatMaps->insert( 'Hall', $layout->gridRows, $layout->gridCols );
+		$seatIds = $seatMaps->insertSeats( $mapId, $layout->seats );
 		$eventId = $services->insert(
 			array(
 				'name'                => 'GridShow',

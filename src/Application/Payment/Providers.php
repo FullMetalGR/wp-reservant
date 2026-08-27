@@ -7,8 +7,8 @@ namespace Reservant\Application\Payment;
  * Decides which `PaymentProvider` this request gets, and is the ONLY place that asks whether
  * WooCommerce is loaded.
  *
- * `class_exists( 'WooCommerce' )` appears here and nowhere else in the codebase. AGENTS.md section 6
- * bans WooCommerce symbols outside `src/Integrations/WooCommerce/`, and a bare class name in a
+ * `class_exists( 'WooCommerce' )` appears here and nowhere else in the codebase. WooCommerce
+ * symbols are banned outside `src/Integrations/WooCommerce/`, and a bare class name in a
  * `class_exists()` call is exactly the kind of reference that spreads: one in the service
  * controller, one in the approve path, one in the admin notice, and the ban is over. The check is
  * cheap enough to make central.

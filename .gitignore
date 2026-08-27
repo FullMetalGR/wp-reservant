@@ -8,9 +8,31 @@
 /blob-report/
 /.fallow/
 /.fallow-report.sarif
-# Agent/tooling scratch space. Only `.superpowers/sdd/` carried a nested ignore of its own, so a
-# file added anywhere else under it was one `git add -A` away from being committed.
+
+# Local scratch space. Only one nested directory carried an ignore of its own, so a file added
+# anywhere else under this tree was one `git add -A` away from being committed.
 /.superpowers/
+
 # Local demo-data screenshot; nothing at the repository root is a tracked image.
 /*.png
 
+# Planning scratch space: working notes and their tickets. Local to a working copy, and
+# deliberately never published, this repository being public.
+/.scratch/
+
+# Development tooling and its working notes. None of this is part of the plugin: it is the
+# scaffolding a contributor's editor leaves behind, plus the working specification and glossary,
+# which are kept on a developer's own disk rather than published with the product.
+/AGENTS.md
+/CONTEXT.md
+/CLAUDE.md
+/.claude/
+/.playwright-mcp/
+/docs/
+
+# Built distributables. The zip is produced by the release command and rebuilt on demand; a copy
+# committed here would go stale the moment anything else lands.
+/reservant-*.zip
+
+# One-off local smoke script, pointed at whichever site is being checked that day.
+/.live-smoke.mjs

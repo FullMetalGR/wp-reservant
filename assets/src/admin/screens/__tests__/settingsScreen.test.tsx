@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { apiFetch } from '../../api/client';
 import type { SettingsPayload } from '../../api/types';
 import { ToastProvider } from '../../components/Toasts';
+import { stubAdminBoot } from '../../testing/stubAdminBoot';
 import { SettingsScreen } from '../SettingsScreen';
 
 // Same mocking shape as `bookingactions.test.tsx`: only the network boundary is stubbed, every
@@ -38,6 +39,30 @@ function settingsFixture( overrides: Partial< SettingsPayload > = {} ): Settings
 	};
 }
 
+/** One row of `GET /admin/resources`, shaped as the floor listing answers it. */
+function resourceFixture( id: number, name: string, overrides: Record< string, unknown > = {} ): Record< string, unknown > {
+	return {
+		id,
+		wp_user_id: null,
+		name,
+		email: null,
+		status: 'active',
+		created_at: '2026-01-01 00:00:00',
+		service_ids: [],
+		rules: [ { id, resource_id: id, weekday: 1, start_time: '09:00', end_time: '17:00', valid_from: null, valid_to: null } ],
+		...overrides,
+	};
+}
+
+/**
+ * The listing on a site that never bought the staff addon: exactly the implicit business member.
+ * `OpeningHoursSection` reads this to tell one-member sites (editable week) from lapsed multi-staff
+ * sites (ticket 07's read-only roster), so every fixture that renders the section must answer it.
+ */
+function implicitOnlyResources(): { resources: Record< string, unknown >[] } {
+	return { resources: [ resourceFixture( 1, 'Sunrise Salon', { rules: [] } ) ] };
+}
+
 /**
  * The body of the last PUT the screen sent, parsed.
  *
@@ -57,47 +82,15 @@ function lastPutBody(): Record< string, unknown > {
 }
 
 /**
- * The screen reads the switchable-message catalog off the admin bootstrap
- * (`Notifications\EmailCatalog::choices()`), and `bootConfig()` throws when the global is absent -
- * so every test here needs one, even the ones that only touch the TTL fields.
- */
-function stubBootConfig(): void {
-	( window as { reservantAdmin?: unknown } ).reservantAdmin = {
-		restRoot: 'https://example.test/wp-json/',
-		nonce: 'nonce',
-		caps: [ 'reservant_manage_settings' ],
-		currency: 'EUR',
-		timezone: 'UTC',
-		granularityMin: 5,
-		emailChoices: [
-			{ key: 'booking_confirmed', label: 'Customer: your booking is confirmed' },
-			{ key: 'booking_reminder', label: 'Customer: reminder before the appointment' },
-		],
-		// The screen's license section reads this first and only falls back to `GET /admin/license`
-		// when it is null (`boot.ts`), so a bootstrapped status is what keeps these tests to the one
-		// settings request they count - and off the license routes entirely. The section itself is
-		// exercised in `licenseSection.test.tsx`.
-		license: {
-			state: 'active',
-			active: true,
-			masked_key: '********2222',
-			domain: 'example.test',
-			last_checked_at: '2026-08-20 09:00:00',
-			grace_ends_at: null,
-		},
-	};
-}
-
-/**
  * Review round 1 finding: `canSave` used to check only `currency`, so blanking (or zeroing) a TTL
  * field and clicking Save folded straight through `toPatch()`'s `parseInt(...) || 0` into a
  * 0-minute/0-hour hold sent to the server. These pin that `Save` is disabled - and the mutation
  * never fires - the moment any TTL field is not a positive whole number, mirroring
- * `EventsScreen`'s own `canAdd` gating pattern.
+ * the `canAdd` gating pattern in the events screen's `DatesPanel`.
  */
 describe( 'SettingsScreen - TTL gating (review round 1)', () => {
 	beforeEach( () => {
-		stubBootConfig();
+		stubAdminBoot();
 		mockedApiFetch.mockReset();
 		mockedApiFetch.mockResolvedValue( settingsFixture() );
 	} );
@@ -160,7 +153,7 @@ describe( 'SettingsScreen - TTL gating (review round 1)', () => {
  */
 describe( 'SettingsScreen - reminder lead time', () => {
 	beforeEach( () => {
-		stubBootConfig();
+		stubAdminBoot();
 		mockedApiFetch.mockReset();
 		mockedApiFetch.mockResolvedValue( settingsFixture() );
 	} );
@@ -177,6 +170,15 @@ describe( 'SettingsScreen - reminder lead time', () => {
 		fireEvent.click( save );
 		await screen.findByLabelText( 'Reminder lead time (hours)' );
 		expect( lastPutBody().reminder_lead_hours ).toBe( 0 );
+	} );
+
+	it( 'says "before the booking", never "before the appointment" - events get reminders too (ticket 15)', async () => {
+		renderWithClient( <SettingsScreen /> );
+		await screen.findByLabelText( 'Reminder lead time (hours)' );
+
+		expect(
+			screen.getByText( 'How long before the booking a reminder is sent. Zero switches reminders off.' )
+		).toBeInTheDocument();
 	} );
 
 	it( 'disables Save when the lead time is blanked out or holds garbage', async () => {
@@ -201,7 +203,7 @@ describe( 'SettingsScreen - reminder lead time', () => {
  */
 describe( 'SettingsScreen - email switches', () => {
 	beforeEach( () => {
-		stubBootConfig();
+		stubAdminBoot();
 		mockedApiFetch.mockReset();
 		mockedApiFetch.mockResolvedValue( settingsFixture() );
 	} );
@@ -210,7 +212,7 @@ describe( 'SettingsScreen - email switches', () => {
 		renderWithClient( <SettingsScreen /> );
 
 		expect( await screen.findByLabelText( 'Customer: your booking is confirmed' ) ).toBeChecked();
-		expect( screen.getByLabelText( 'Customer: reminder before the appointment' ) ).toBeChecked();
+		expect( screen.getByLabelText( 'Customer: reminder before the booking' ) ).toBeChecked();
 	} );
 
 	it( 'shows a switched-off message as unchecked', async () => {
@@ -218,13 +220,13 @@ describe( 'SettingsScreen - email switches', () => {
 		renderWithClient( <SettingsScreen /> );
 
 		expect( await screen.findByLabelText( 'Customer: your booking is confirmed' ) ).toBeChecked();
-		expect( screen.getByLabelText( 'Customer: reminder before the appointment' ) ).not.toBeChecked();
+		expect( screen.getByLabelText( 'Customer: reminder before the booking' ) ).not.toBeChecked();
 	} );
 
 	it( 'unchecking a message adds its key to the off list it sends', async () => {
 		renderWithClient( <SettingsScreen /> );
 
-		fireEvent.click( await screen.findByLabelText( 'Customer: reminder before the appointment' ) );
+		fireEvent.click( await screen.findByLabelText( 'Customer: reminder before the booking' ) );
 		fireEvent.click( screen.getByRole( 'button', { name: 'Save settings' } ) );
 
 		await screen.findByLabelText( 'Reminder lead time (hours)' );
@@ -235,7 +237,7 @@ describe( 'SettingsScreen - email switches', () => {
 		mockedApiFetch.mockResolvedValue( settingsFixture( { emails_off: [ 'booking_reminder' ] } ) );
 		renderWithClient( <SettingsScreen /> );
 
-		fireEvent.click( await screen.findByLabelText( 'Customer: reminder before the appointment' ) );
+		fireEvent.click( await screen.findByLabelText( 'Customer: reminder before the booking' ) );
 		fireEvent.click( screen.getByRole( 'button', { name: 'Save settings' } ) );
 
 		await screen.findByLabelText( 'Reminder lead time (hours)' );
@@ -251,7 +253,7 @@ describe( 'SettingsScreen - email switches', () => {
  */
 describe( 'SettingsScreen - the saved patch', () => {
 	beforeEach( () => {
-		stubBootConfig();
+		stubAdminBoot();
 		mockedApiFetch.mockReset();
 		mockedApiFetch.mockResolvedValue( settingsFixture( { purge_on_uninstall: true } ) );
 	} );
@@ -272,5 +274,228 @@ describe( 'SettingsScreen - the saved patch', () => {
 			reminder_lead_hours: 24,
 			emails_off: [],
 		} );
+	} );
+} );
+
+/**
+ * Ticket 15's gating rule: Opening hours is owned by `appointments` and hides when that module is
+ * unentitled, and the staff addon RELOCATES the editor to the Staff screen - the section leaves
+ * Settings because its content moved, never because an absence revealed it. Three packagings pin
+ * the three sides of that rule.
+ */
+describe( 'SettingsScreen - Opening hours per packaging', () => {
+	beforeEach( () => {
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path: string ) => {
+			if ( path.startsWith( '/admin/resources' ) ) {
+				return Promise.resolve( implicitOnlyResources() );
+			}
+			if ( path.startsWith( '/admin/opening-hours' ) ) {
+				return Promise.resolve( { rules: [] } );
+			}
+			return Promise.resolve( settingsFixture() );
+		} );
+	} );
+
+	it( 'shows Opening hours on an appointments site without the staff addon', async () => {
+		stubAdminBoot( { entitlements: [ 'appointments' ] } );
+		renderWithClient( <SettingsScreen /> );
+
+		expect( await screen.findByRole( 'heading', { name: 'Opening hours' } ) ).toBeInTheDocument();
+	} );
+
+	it( 'never shows Opening hours on an events-only site - nothing there reads the implicit hours', async () => {
+		stubAdminBoot( { entitlements: [ 'events' ] } );
+		renderWithClient( <SettingsScreen /> );
+
+		// Settle on a field the loaded form always renders, then assert the absence.
+		await screen.findByLabelText( 'Checkout hold (minutes)' );
+		expect( screen.queryByRole( 'heading', { name: 'Opening hours' } ) ).not.toBeInTheDocument();
+	} );
+
+	it( 'relocates Opening hours once the staff addon is bought - the Staff screen owns hours then', async () => {
+		stubAdminBoot( { entitlements: [ 'appointments', 'staff' ] } );
+		renderWithClient( <SettingsScreen /> );
+
+		await screen.findByLabelText( 'Checkout hold (minutes)' );
+		expect( screen.queryByRole( 'heading', { name: 'Opening hours' } ) ).not.toBeInTheDocument();
+	} );
+} );
+
+/**
+ * The editor itself: `GET /admin/opening-hours` in, replace-all `PUT` out. The rules are ordinary
+ * availability rules on the implicit staff member, so the section reuses the staff drawer's weekly
+ * editor - what these pin is the wiring around it: the stored week appears, and a save sends the
+ * WHOLE week to the id-less route (`OpeningHoursAdminController::update()` replaces, so a partial
+ * body would silently close the days it omitted).
+ */
+describe( 'SettingsScreen - Opening hours editor', () => {
+	function primeOpeningHours( rules: { weekday: number; start_time: string; end_time: string }[] ): void {
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path: string ) => {
+			if ( path.startsWith( '/admin/resources' ) ) {
+				return Promise.resolve( implicitOnlyResources() );
+			}
+			if ( path.startsWith( '/admin/opening-hours' ) ) {
+				return Promise.resolve( { rules } );
+			}
+			return Promise.resolve( settingsFixture() );
+		} );
+	}
+
+	beforeEach( () => {
+		stubAdminBoot( { entitlements: [ 'appointments' ] } );
+	} );
+
+	it( 'renders the stored week: one window on Monday shows its start and end', async () => {
+		primeOpeningHours( [ { weekday: 1, start_time: '09:00', end_time: '17:00' } ] );
+		renderWithClient( <SettingsScreen /> );
+
+		expect( await screen.findByLabelText( 'Start' ) ).toHaveTextContent( '09:00' );
+		expect( screen.getByLabelText( 'End' ) ).toHaveTextContent( '17:00' );
+	} );
+
+	it( 'saving after removing the last window PUTs an empty week - replace-all, not a patch', async () => {
+		primeOpeningHours( [ { weekday: 1, start_time: '09:00', end_time: '17:00' } ] );
+		renderWithClient( <SettingsScreen /> );
+
+		fireEvent.click( await screen.findByRole( 'button', { name: 'Remove' } ) );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Save opening hours' } ) );
+
+		await screen.findByText( 'Opening hours saved.' );
+		expect( mockedApiFetch ).toHaveBeenCalledWith(
+			'/admin/opening-hours',
+			expect.objectContaining( { method: 'PUT' } )
+		);
+		expect( lastPutBody() ).toEqual( { rules: [] } );
+	} );
+
+	it( 'a window added through the editor rides in the saved week', async () => {
+		primeOpeningHours( [] );
+		renderWithClient( <SettingsScreen /> );
+
+		// Seven "Add window" buttons, one per weekday in ISO order - the first is Monday.
+		const addButtons = await screen.findAllByRole( 'button', { name: 'Add window' } );
+		fireEvent.click( addButtons[ 0 ]! );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Save opening hours' } ) );
+
+		await screen.findByText( 'Opening hours saved.' );
+		expect( lastPutBody() ).toEqual( { rules: [ { weekday: 1, start_time: '09:00', end_time: '17:00' } ] } );
+	} );
+} );
+
+/**
+ * Ticket 07's lapse rule: the staff addon gone with several active staff left behind, and Opening
+ * hours turns into a read-only roster of all of them, with the reason - nominating one of three
+ * arbitrarily would be worse than editing none. The branch reads the LOADED ROWS, never a lapse
+ * flag: a never-entitled site has exactly one active row (the implicit member) and keeps its
+ * editor, so multiplicity is the whole signal.
+ */
+describe( 'SettingsScreen - Opening hours after a staff lapse (ticket 07)', () => {
+	function primeResources( resources: Record< string, unknown >[] ): void {
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path: string ) => {
+			if ( path.startsWith( '/admin/resources' ) ) {
+				return Promise.resolve( { resources } );
+			}
+			if ( path.startsWith( '/admin/opening-hours' ) ) {
+				return Promise.resolve( { rules: [] } );
+			}
+			return Promise.resolve( settingsFixture() );
+		} );
+	}
+
+	beforeEach( () => {
+		stubAdminBoot( { entitlements: [ 'appointments' ] } );
+	} );
+
+	it( 'lists every active staff member read-only, each with their hours and the reason', async () => {
+		primeResources( [
+			resourceFixture( 1, 'Sunrise Salon' ),
+			resourceFixture( 2, 'Alex', {
+				rules: [ { id: 2, resource_id: 2, weekday: 2, start_time: '10:00', end_time: '14:00', valid_from: null, valid_to: null } ],
+			} ),
+			resourceFixture( 3, 'Sam' ),
+		] );
+		renderWithClient( <SettingsScreen /> );
+
+		expect( await screen.findByText( 'Alex' ) ).toBeInTheDocument();
+		expect( screen.getByText( 'Sunrise Salon' ) ).toBeInTheDocument();
+		expect( screen.getByText( 'Sam' ) ).toBeInTheDocument();
+		expect( screen.getByText( 'Tuesday: 10:00 - 14:00' ) ).toBeInTheDocument();
+		expect(
+			screen.getByText(
+				'The staff addon is no longer active on this site, so these hours are read-only. Each staff member keeps the hours they already have, and bookings keep using them.'
+			)
+		).toBeInTheDocument();
+
+		expect( screen.queryByRole( 'button', { name: 'Save opening hours' } ) ).not.toBeInTheDocument();
+		expect( screen.queryByRole( 'button', { name: 'Add window' } ) ).not.toBeInTheDocument();
+	} );
+
+	/**
+	 * "Active" in ticket 07's rule is load-bearing: a member deactivated back while the addon was
+	 * on takes no bookings and holds no editable hours, so counting them would freeze a site that
+	 * is, in every way that matters, a one-person business again.
+	 */
+	it( 'keeps the editable week when only one staff member is still active', async () => {
+		primeResources( [
+			resourceFixture( 1, 'Sunrise Salon', { rules: [] } ),
+			resourceFixture( 2, 'Alex', { status: 'inactive' } ),
+		] );
+		renderWithClient( <SettingsScreen /> );
+
+		expect( await screen.findByRole( 'button', { name: 'Save opening hours' } ) ).toBeInTheDocument();
+		expect( screen.queryByText( /read-only/ ) ).not.toBeInTheDocument();
+	} );
+} );
+
+/**
+ * Ticket 15's section ruling: named sections rather than tabs, in a settled order, with Opening
+ * hours slotted between Booking rules and Emails on the one packaging that shows it. Pinned as the
+ * full ordered heading list because a section quietly dropped OR reordered should fail loudly -
+ * an equality check catches both where a per-heading `toBeInTheDocument` catches neither.
+ */
+describe( 'SettingsScreen - sections (ticket 15)', () => {
+	beforeEach( () => {
+		mockedApiFetch.mockReset();
+		mockedApiFetch.mockImplementation( ( path: string ) => {
+			if ( path.startsWith( '/admin/resources' ) ) {
+				return Promise.resolve( implicitOnlyResources() );
+			}
+			if ( path.startsWith( '/admin/opening-hours' ) ) {
+				return Promise.resolve( { rules: [] } );
+			}
+			return Promise.resolve( settingsFixture() );
+		} );
+	} );
+
+	it( 'names its sections in the settled order - all four units bought, so no Opening hours', async () => {
+		stubAdminBoot();
+		renderWithClient( <SettingsScreen /> );
+		await screen.findByLabelText( 'Checkout hold (minutes)' );
+
+		expect( screen.getAllByRole( 'heading' ).map( ( heading ) => heading.textContent ) ).toEqual( [
+			'General',
+			'Booking rules',
+			'Emails',
+			'License',
+			'Danger zone',
+		] );
+	} );
+
+	it( 'slots Opening hours between Booking rules and Emails when the packaging shows it', async () => {
+		stubAdminBoot( { entitlements: [ 'appointments' ] } );
+		renderWithClient( <SettingsScreen /> );
+		await screen.findByLabelText( 'Checkout hold (minutes)' );
+
+		expect( screen.getAllByRole( 'heading' ).map( ( heading ) => heading.textContent ) ).toEqual( [
+			'General',
+			'Booking rules',
+			'Opening hours',
+			'Emails',
+			'License',
+			'Danger zone',
+		] );
 	} );
 } );

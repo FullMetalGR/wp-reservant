@@ -11,7 +11,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `POST /bookings/{uuid}/reschedule` (AGENTS.md section 5, Task 5): the REST wrapper around
+ * `POST /bookings/{uuid}/reschedule`: the REST wrapper around
  * `RescheduleBooking::execute()`. Token handling and error mapping mirror `cancel()`'s, with one
  * deliberate divergence: the route is guarded by `Routes::requireTokenOrCapNoOracle()`, which answers
  * a wrong token and an unknown uuid identically -

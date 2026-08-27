@@ -24,9 +24,10 @@ Works with or without money. WooCommerce is an *optional* payment bridge, never 
 | Payments | **Optional WooCommerce bridge.** Plugin activates and fully works with WC absent. |
 | Approval queue | Per service: booking may require owner approval. **Approve -> emailed payment link -> paid -> confirmed.** No money moves before a human says yes. |
 | Approval holds | A pending request **blocks the slot**. On timeout (default 48h) the service's `on_approval_timeout` applies: `expire` or `auto_approve`. Owner emails carry signed approve/reject links; each opens a confirm page requiring one human click before the decision executes (scanner-proof). |
-| Seats | Optional per service: capacity-only, or a **row x seat grid** the customer picks from. No visual canvas editor. |
+| Seats | Optional per service: capacity-only, or a **seat grid the customer picks from**, painted in a visual tile editor (the original "no visual canvas editor" ruling was overruled 2026-08-27). Zones group seats and charge above the base price, flat or percent. |
 | Resources | **Multiple staff, single location.** Rooms/equipment and multi-location are v2. |
 | Distribution | **Premium only.** Licensing abstracted behind an interface, vendor undecided. |
+| Packaging | **Four separately licensable units**, one zip. Modules: Appointments, Events. Addons: Staff, Seat maps. The key decides what lights up - see section 1.1. |
 | Concurrency | **Held rows + TTL**, written under deterministically-ordered DB row locks. |
 | Availability | **Quantized free/busy bitmasks** per resource-day (default 5-min grid), cached and revision-invalidated. Chain feasibility is mask algebra, not search. |
 | Storage | **Custom InnoDB tables.** No CPT/postmeta for bookings or availability. |
@@ -41,8 +42,276 @@ Works with or without money. WooCommerce is an *optional* payment bridge, never 
 
 **Non-goals for v1:** Google/Outlook calendar sync, deposits/partial payments, prepaid packages
 & credits, memberships/subscriptions, SMS, recurring bookings, waitlists, multi-location,
-rooms/equipment, automatic refunds, per-seat price tiers, visual seat-map editor, competing
-(non-blocking) approval requests, per-segment cancellation, multisite network activation.
+rooms/equipment, automatic refunds, competing (non-blocking) approval requests, per-segment
+cancellation, multisite network activation, reschedule of seat-mapped bookings (a re-pick with a
+price delta needs a payment story - cancel and rebook is the road). Two former entries here -
+"per-seat price tiers" and "visual seat-map editor" - were overruled 2026-08-27 and shipped as
+zones and the grid editor.
+
+"Recurring bookings" above means a CUSTOMER holding a standing weekly slot, and is unchanged. An
+owner describing an event's season as a repeat is data entry, not a booking model: the admin
+expands the rule to dates and files them as ordinary, independent occurrences
+(`POST /admin/occurrences/batch`). No series id, no stored rule, nothing in the engine that knows
+one date came from the same run as another - which is exactly what keeps editing or cancelling a
+single date of a season the question it always was.
+
+---
+
+### 1.1 Packaging: modules, addons and entitlements
+
+Reservant ships as ONE zip. Modularity is licence ENTITLEMENT, never separate builds and never
+separate plugins: the whole product installs, the key decides what lights up, and a customer who
+buys a second module later just gets a new key. Nothing is downloaded, nothing is activated, and
+no site ever runs a different codebase from any other.
+
+**Four sellable units.** Two MODULES, each owning a booking type, and two ADDONS, each meaningful
+only inside one module:
+
+| Slug | Kind | Requires | What it sells |
+|---|---|---|---|
+| `appointments` | Module | - | Services typed `appointment`: generated slots, capacity 1, chains. |
+| `events` | Module | - | Services typed `event`: filed occurrences, capacity N. |
+| `staff` | Addon | `appointments` | More than one staff member: their own hours, service assignment, the `reservant_staff` role. |
+| `seat-maps` | Addon | `events` | Selling an occurrence against a grid of named seats instead of a capacity number; zones and both seat pickers ride this addon, never a unit of their own. |
+
+Nine packagings exist, counting the unlicensed one. An addon without its module is not a tenth:
+it is DROPPED on construction, never a fatal, because a garbled plan id must produce a smaller
+working site rather than lock out an owner who has paid.
+
+**The types.** `Licensing\Feature` is a string-backed enum with those four cases and a
+`requires(): ?Feature` naming the owning module (null for the two modules); `isAddon()` is derived
+from it rather than stored. `Licensing\Entitlements` is a value object wrapping a set of `Feature`
+and exposing `allows( Feature ): bool`, `toSlugs()`, `fromSlugs()`, `all()` and `none()`. One
+general predicate and no named ones (`hasEvents()`), because both the navigation and the route
+table LOOP over data and a named predicate would force each into a `match`.
+
+The plural in `seat-maps` and `appointments` is load bearing. A slug `event` would sit one
+character from `ServiceType::Event->value` while meaning something entirely different.
+
+**Where an entitlement set comes from.** `LicenseStatus` carries a readonly `entitlements`
+property, with no default on the constructor, so every guard that already holds a status holds the
+set too and no caller assembles its own. The `reservant_license` option row stores the resolved
+slug list and the raw vendor identifier beside it, because `LicenseRecord::statusAt()` builds a
+status in all five branches while reading no options and touching no network - the set has to be a
+stored fact on the row for that promise to survive.
+
+Resolution happens only inside `activate()` and `revalidate()`, the two methods already permitted
+to reach a validator. No vendor sends module slugs for a single product, so an
+`EntitlementResolver` interface sits beside `LicenseManager`, resolved and filtered through
+`Providers` the same way, mapping a plan or product identifier onto a `Feature` set. A remote
+resolver drops in without touching `LicenseStatus`, `AdminGuard` or a single route.
+
+The shipped implementation is `LocalPlanResolver`, `LocalKeyLicense`'s twin, and it fakes the one
+thing there is no data for: the LOOKUP. Inventing a catalogue of plan names nobody sells would be
+guessing dressed as configuration, so it skips the table by reading a plan AS its own slug list -
+`events,seat-maps` buys events and seat maps, the same syntax `RESERVANT_ENTITLEMENTS` takes.
+`LocalKeyLicense` therefore reports a plan naming every unit this build sells, derived from
+`Feature::cases()`, and hands it to the resolver like any other; it no longer decides a set itself.
+
+**A plan this build does not recognise buys NOTHING**, and the loudness is deliberate. Granting
+everything to an unknown identifier fails silently in the direction that costs the vendor money: add
+a cheaper plan, forget to ship a plugin update, and every customer on it quietly receives the whole
+product until somebody notices. An empty set costs those customers their catalog screens by the next
+daily re-check - a support ticket within the hour, with a narrowing notice on their own settings
+screen naming what went - while the floor keeps working throughout, so nobody is shut out of
+bookings already taken. This is the one place entitlements do NOT follow `AdminGuard::licensed()`'s
+rule that somebody else's failure must not turn a paying customer's plugin off, because an unknown
+plan is not a failure: the resolver answered, and the answer was no.
+
+`LicenseStatus` carries the raw `plan` and the `narrowed` list beside `entitlements`, both with
+constructor defaults, unlike `entitlements` itself - no guard reads either, so a silent default costs
+a support agent one question rather than a customer their features.
+
+**Licence state and entitlements are two axes and must never collapse into one check.**
+
+    $entitlements = $state->isActive() ? $stored : Entitlements::none();
+
+Licence state gates configuration WRITES, which `AdminGuard::configureSite()` has done since P8 and
+which is unchanged. Entitlements gate whether a feature EXISTS. `isActive()` is already true for
+exactly `Active` and `Grace`, so `Invalid`, `Inactive` and `DomainMismatch` lock and a sixth state
+cannot silently break a hand-assembled list, because there is no list. `Grace` deliberately does
+not lock: the window exists because a failing re-check cannot be told apart from somebody else's
+DNS outage.
+
+A manager that THROWS grants everything, following `AdminGuard::licensed()`, which made that call in
+P8 for the same reason - `status()` may not touch the network, so a throw is a fault in somebody's
+filter rather than an outage. It matters more at this gate than at that one: entitlements are read
+during `rest_api_init`, so falling closed on a third-party fault would unregister eight routes and
+hide the screens that drive them, and the plugin would present as one that had quietly lost half its
+features with nothing on any screen naming the cause. This is NOT the corrupt-row rule, which does
+fall closed. A garbled slug list is a site saying badly what it bought; an exception is a site
+saying nothing at all.
+
+**The floor.** Calendar, Bookings, Settings and the licence screen are NOT features. They never
+appear in a slug set, `Feature` has no fifth case for "core", and a resolver returning an empty set
+must still leave all four working. Cancelling a booking already sold is the one thing that must
+never break, and a thing that must never be false should not be representable as false. A
+just-installed plugin therefore has Calendar, Bookings and Settings, all empty, and no catalog menu
+at all until a key activates - stated on those screens by an admin notice rather than left silent.
+
+**Two overrides, and no third.** Both are applied in ONE place, `Licensing\SiteEntitlements::current()`,
+which memoizes the answer per request and is what every gate asks. The memo is dropped by
+`LicenseRecord::persist()` and `LicenseRecord::clear()`, the row's only two writers, so a request
+that activates or deactivates a key cannot go on quoting the licence it just replaced. Deliberately not a decorator
+around `Providers::get()`: that resolver is documented as having the same shape as
+`Application\Payment\Providers` so neither surprises anyone who has read the other, and handing back
+a wrapper instead of the manager a site installed is exactly that surprise. The licence SCREEN still
+asks `Providers::get()->status()` directly, because there the subject is the key rather than the
+features.
+
+`reservant/entitlements` runs last and wins:
+
+    apply_filters( 'reservant/entitlements', Entitlements $default, LicenseStatus $status )
+
+A return that is not an `Entitlements` is ignored rather than fatal. The constant
+`RESERVANT_ENTITLEMENTS` holds a comma-separated slug list and grants AHEAD of licence state, so
+any of the nine packagings is one `wp-config.php` line away in `wp-env` and one env var in
+Playwright. Precedence is constant, then filter.
+
+There is NO owner-facing switch for turning off a module a site is entitled to, and that refusal is
+deliberate. A toggle would make every gate three-valued, roughly double the QA matrix, and buy an
+owner four small things, since the catalog is one screen and its Events tab is the whole of the
+clutter. `emails_off` is the house's one existing owner kill switch and it argues the same way from
+the other side: it stores what is OFF, fails OPEN on a corrupt row, and touches no boundary at all,
+where entitlements fail closed and gate everything. A preference and a boundary are different
+things. A site that genuinely wants less uses the filter, which is code the site wrote about
+itself; note that dropping `events` really does remove `POST /admin/occurrences`, so an integration
+writing occurrences breaks. What replaces the toggle is memory rather than configuration: the
+catalog remembers its active tab per screen in `sessionStorage`.
+
+**The admin boundary has TWO HALVES and a reader given only the first will read the second as a
+bug.** Of 22 admin routes, only eight are owned by a feature outright: events owns the three
+occurrence routes, staff the three resource routes, seat maps two. Appointments owns NONE - they
+live in `/admin/services` with `type=appointment`, `/admin/availability` and `/admin/bookings`, all
+shared.
+
+One of the eight is owned by VERB rather than by path: on `/admin/resources` the staff addon owns
+`POST` (and the whole of `/admin/resources/{id}`), while the collection `GET` is floor. Losing a
+module removes the ability to make MORE of that type, never the record of what was sold - a lapsed
+site's bookings still name its staff rows, and the SPA's entitlement-or-loaded-rows rule reads
+those rows exactly when the entitlement is gone, so a 404 on the listing would strand both. The
+floor listing publishes nothing about packaging: a site that never bought the addon lists only the
+implicit business member, and every site has that row.
+
+1. **Registration** withholds the eight. Every registration call goes through a
+   `self::route( Feature $owner, ... )` wrapper, so the owner is declared beside its path and the
+   skip is written once; a path table kept in sync by hand fails OPEN on a typo. An unregistered
+   route means WordPress answers its own `rest_no_route` 404, and a hidden screen over a live route
+   is a rumour rather than a boundary.
+2. **A controller check** refuses an unentitled type arriving in a SHARED route's body, with 403
+   `feature_required`. This hole is real today: `POST /admin/services` declares no `args`, so
+   `type` arrives unguarded and an appointments-only site can create an event. 403 and never 404,
+   because the route genuinely exists and the owner can see it.
+
+One new route exists, `/admin/opening-hours`, always registered and carrying NO id in its path,
+which is what makes "one implicit staff member" enforceable by the route's shape rather than by
+convention. It is not `/admin/resources/{id}` because that route would let a caller name any
+resource.
+
+**The public side refuses the same thing differently, and the difference is the audience.** The
+public gate is the CATALOG rather than route registration: an unentitled type is simply not listed,
+and every step after it becomes unreachable without a check of its own. The filter lives in
+`ServicesController::index()`, NOT in `ServiceRepository::allActive()`, so the engine stays
+entitlement-blind and the admin catalog goes on listing rows an owner still has to manage.
+
+TWO public doors reach a service, not one. `GET /services/{id}` (`AvailabilityController::service()`)
+is the widget's preselected-service path and never passes the catalog, so it carries the same check -
+a catalog that hides a row while that route still serves it is a slower way to find the row rather
+than a boundary. `POST /holds` carries a third, because a hand-written request saw neither: there the
+request's own SHAPE names the type, since `HoldRequest` permits exactly one of `appointment` or
+`event`, so it needs no lookup and cannot disagree with the engine. A row whose `type` this build
+does not recognise is dropped with the unentitled ones, the same fall-closed rule a garbled slug list
+gets.
+
+It answers 404 `not_found`, never `feature_required`. To a customer an unlicensed event and a
+deleted one are the same fact; what the site bought is not their business, and a `feature_required`
+in a public payload publishes the vendor's packaging to anyone who curls the endpoint. Of ten
+public routes seat maps owns one, `GET /occurrences/{id}/seats`, which is gated at registration
+because seat maps owns it outright.
+
+Nothing about packaging reaches the visitor bundle: `window.reservantWidget` keeps its six keys.
+Everything the widget needs falls out of the catalog it already fetches, and an entitlement list in
+page source publishes what the site bought to every visitor and every scraper. The block EDITOR
+bundle is the opposite case and may read entitlements freely, because it ships to wp-admin and
+never to a visitor. The block TYPE is registered on every site regardless of entitlement:
+unregistering one that already sits in post content turns every page carrying it into an editor
+error and renders nothing on the front end. A licence lapse must not vandalise a customer's pages.
+
+**What a lapse costs.** A lapsed or unentitled module STOPS NEW SALES; it does not unwind old ones.
+Existing bookings stay honoured, visible and cancellable, and ticket holders keep the magic link,
+cancel, and reschedule to another occurrence of the same event - a reschedule buys no new capacity
+and moving a customer is not a configuration write. But a site taking fresh ticket money for a
+module it no longer pays for is the product running unlicensed, and the sale would land in a
+catalog whose screens are hidden and whose routes are gated, where nobody could manage it. The
+magic-link manage page needs no check of its own: `ManageRoute` never looks the booking up and
+answers 200 unconditionally, with the REST guard as the only verifier.
+
+**What each surface does about it.** One `Feature` map, read by two surfaces, but they do different
+things with it.
+
+- The catalog menu label follows the licence: "Appointments" alone, "Events" alone, "Services" for
+  both. Label only - the table stays `services`, the enum stays `ServiceType`, the route stays
+  `/services`.
+- `AdminPage::navigation()` already filters `NAV` by capability; entitlements join that same loop.
+  The SPA gets a top-level `entitlements: string[]` in its boot config, deliberately NOT inside
+  `LicensePayload`, because `license` is null for a staff-only viewer who still needs a correct
+  rail and has no business seeing licence diagnostics.
+- A control whose choices collapse to one value hides itself, and the rule reads the ENTITLEMENT or
+  the rows actually loaded, never the loaded rows alone. The entitlement half keeps the type
+  control visible on a brand new two-module site with no events filed, which is exactly when an
+  owner is hunting for the events half; the rows half brings it back on a site that has LOST an
+  entitlement while still holding rows of that type.
+- An occurrence block on the calendar routes to its event's detail page, EXCEPT where the events
+  entitlement is absent, when it is drawn but inert. Hiding it is how an owner double-books a room
+  that already has eighteen people coming; linking it is a link to a page that no longer exists.
+- Settings holds NOTHING a `Feature` owns, because it holds site facts and booking-lifecycle
+  policy and both are floor. A proposed setting that would be module-owned is describing that
+  module's behaviour, which is the service record's job. Settings therefore never empties on any
+  packaging.
+- Settings > Opening hours is the one section that moves rather than hides. It is owned by
+  `appointments`, hides when that module is unentitled, and RELOCATES to the Staff screen when the
+  staff addon is bought, because its content has become that screen's. It is not a section that
+  appears when a feature is absent, and writing it that way would show an events-only site an hours
+  editor that nothing reads.
+
+**Appointments without the staff addon** run on one implicit staff member representing the
+business: an ordinary `reservant_resources` row written by `Migrations::run()` on EVERY site,
+entitled or not, so the engine stays entitlement-blind, with its id in
+`reservant_implicit_resource_id`. Named from the site name, never rendered while the addon is off,
+and its hours are ordinary availability rules edited through Settings > Opening hours. Buying the
+addon turns that row into an ordinary, editable, renameable staff member keeping its rules and its
+bookings. One rule covers the notification templates, needing no entitlement check at render time:
+a template NAMES the staff member when the booking's resource is not the site's implicit one. On a
+lapse the engine keeps selling across all three staff, because the addon buys MANAGEMENT of
+multiplicity rather than the multiplicity itself.
+
+**Existing installs are grandfathered into all four features**, written by a migration in
+`Plugin::boot()`'s existing version-gated block onto any licence row that already exists. The
+grant is TEMPORARY and the spec says so out loud because "grandfathered" reads as forever: a
+successful resolve overwrites the stored set, so a grandfathered site that later buys a narrower
+plan downgrades within 24 hours. The migration's job is to remove the absent case rather than
+branch on it, so the corrupt-falls-closed rule needs no permanent exception for a one-time
+situation. Grandfathering is not data-driven: the implicit resource row makes "uses staff" true
+everywhere.
+
+When a resolve writes a set SMALLER than the stored one, that fact is recorded on the licence row
+and the floor screens name which features went and why, following the unlicensed notice and
+`Admin\PaymentNotice`. Without it the temporary grant reaches an owner as a screen that quietly
+changed shape overnight.
+
+`LicenseRecord::narrowingAgainst()` has three cases and the middle one is load bearing. A resolve
+that TAKES something away records what it took. A resolve that gives something back CLEARS the
+record, because a notice naming features the site has again is worse than no notice. A resolve that
+changes nothing KEEPS whatever is recorded - without that the daily job erases the notice within 24
+hours, long before an owner who logs in on Monday could see what changed on Saturday. There is no
+fourth case for dismissal: the record describes the licence, not the reader, and a screen that wants
+to stop showing it is describing a preference it owns itself.
+
+The record is a plain slug list and NOT an `Entitlements`, because what a plan takes away is very
+often an addon whose module stayed - and `Entitlements` would drop a lone `staff` as an orphan,
+naming nothing at all in the case an owner most needs named. A corrupt stored value is filtered to
+slugs this build knows rather than coerced through the value object, which keeps arbitrary strings
+off an admin screen without losing that same case.
 
 ---
 
@@ -239,14 +508,15 @@ a 3-letter currency. No floats, ever.
 
 | Table | Purpose / key columns |
 |---|---|
-| `reservant_services` | `type` (appointment\|event), `duration_min`, `processing_time_min`, `buffer_before/after`, `capacity`, `seat_map_id` (NULL = capacity-only), `price_minor`, `currency`, `payment_mode` (free\|online\|onsite), `requires_approval`, `approval_hold_hours`, `on_approval_timeout` (expire\|auto_approve), `cancel_window_hours`, `reschedule_window_hours`, `lead_time_min`, `horizon_days`, `wc_product_id` |
+| `reservant_services` | `type` (appointment\|event), `duration_min`, `processing_time_min`, `buffer_before/after`, `capacity`, `seat_map_id` (NULL = capacity-only; frozen while bookings block the service - see section 5), `price_minor`, `currency`, `payment_mode` (free\|online\|onsite), `requires_approval`, `approval_hold_hours`, `on_approval_timeout` (expire\|auto_approve), `cancel_window_hours`, `reschedule_window_hours`, `lead_time_min`, `horizon_days`, `wc_product_id` |
 | `reservant_resources` | staff. `wp_user_id` (nullable), `name`, `email`, `status` |
 | `reservant_service_resource` | which staff perform which service |
 | `reservant_availability_rules` | recurring weekly windows per resource: `weekday`, `start_time`, `end_time`, `valid_from/to` |
 | `reservant_availability_exceptions` | date overrides / blackouts; `resource_id` NULL = business-wide |
 | `reservant_occurrences` | events only: `service_id`, `start_utc`, `end_utc`, `capacity`, `booked_seats`, `status` |
-| `reservant_seat_maps` | `name`, `spec` (source text) |
-| `reservant_seats` | `seat_map_id`, `row_label`, `seat_label`, `sort_row`, `sort_col`, `kind` (seat\|aisle\|blocked) |
+| `reservant_seat_maps` | `name`, `grid_rows`, `grid_cols` (the editor's canvas; tiles address 0-based coordinates inside it) |
+| `reservant_seat_map_zones` | `seat_map_id`, `name`, `palette_slot` (0-7, cosmetic), `kind` (flat\|percent), `amount` (minor units, or integer percent of the service base) |
+| `reservant_seats` | `seat_map_id`, `seat_label` (VARCHAR 32), `named` (1 = admin override pinned to the tile), `sort_row`, `sort_col`, `zone_id` (NULL = base price). Only seats are rows - an aisle or a blocked cell is an ABSENT tile; `Migrations::convertSeatMapSpecs()` converted the text-spec era in place, labels preserved (numeric-row labels survive as overrides) |
 | `reservant_resource_days` | mutex rows: PK `(resource_id, day_utc)`, plus `rev` (bumped in-transaction on any write touching that resource-day - the free/busy mask cache key). |
 | `reservant_bookings` | **container.** `uuid`, `status`, `hold_expires_at`, `hold_class`, customer fields, `total_minor`, `currency`, `payment_mode`, `requires_approval`, `approved_at`, `approved_by`, `rejection_reason`, `wc_order_id`, `manage_token_hash`, timestamps |
 | `reservant_booking_items` | **the unit that consumes capacity.** `booking_id`, `sort`, `service_id`, `resource_id`, `occurrence_id`, `start_utc`, `end_utc`, `block_start_utc`, `block_end_utc` (denormalized staff-occupied range incl. buffers - immune to later service edits), `processing_ends_utc`, `seats`, `seat_claim` (NULLable), `price_minor` |
@@ -262,7 +532,12 @@ Required indexes:
 Items carry no status - they inherit the container's. Availability joins items to their booking
 and applies `is_blocking()` (section 2.1). That join is on the hot path: index it and check the query
 plan, don't assume. Grid-seat bookings create ONE item per claimed seat (seats=1, seat_claim=seat
-id); open-capacity event bookings are a single item with seats=N.
+id, price_minor = service base + the seat's zone surcharge, resolved UNDER the occurrence lock -
+percent rounds half up on the surcharge; the booking total is re-summed off the final items in the
+same transaction); open-capacity event bookings are a single item with seats=N. Callers that name
+no seats get the house assignment (`SeatAssignment::choose()`): cheapest tier first, adjacency
+preferred within the tier - nobody is silently charged a surcharge a cheaper free seat would have
+avoided.
 
 Migrations are versioned and run through `Infrastructure/Db/Migrations` on activation and on
 `RESERVANT_VERSION` change. `dbDelta` for creates; explicit SQL for data migrations.
@@ -275,7 +550,7 @@ Migrations are versioned and run through `Infrastructure/Db/Migrations` on activ
 |---|---|
 | `GET /services`, `GET /services/{id}` | public |
 | `GET /availability` | the query string describes the **whole chain**: `items` (a JSON list of `{service_id, resource_id\|null}`), `from`, `to`, optional `same_staff` and `tz`. Appointments answer the start times for which a complete valid chain exists; an EVENT service answers its occurrences with remaining places instead. Advisory either way. |
-| `GET /occurrences/{id}/seats` | seat grid + which seats are currently blocking |
+| `GET /occurrences/{id}/seats` | the one route both seat pickers draw: `grid` {rows, cols}, `zones` with prices RESOLVED against this occurrence's service (`surcharge_minor`, `price_minor`), `seats` as {id, row, col, label, zone_id}, and `claimed` - the seat ids currently blocking |
 | `POST /holds` | takes `items[]` (with optional `seat_ids`), creates the container + items under lock. Returns the booking (`uuid`, `status`, `hold_expires_at`, items) plus `manage_token` - the guest's only credential, shown exactly once, in a `no-store` response - and, for a hold that cannot be confirmed until it is paid, `checkout_url`: the section 6 entry link, built from that same once-shown token because this is the only moment it exists. `409` names the failing segment. **Rate-limited.** |
 | `DELETE /holds/{uuid}` | releases immediately; requires `token` |
 | `POST /bookings/{uuid}/confirm` | free / pay-on-site path; `token` or `reservant_manage_bookings` |
@@ -295,13 +570,14 @@ live schema and fails on an unclassified one rather than waiting for it to leak.
 details (`customer_email`, `customer_phone`) require `reservant_manage_bookings` - approving a
 booking or viewing a calendar does not qualify - and a guest holding a signed manage token receives
 them because the booking is their own. `id` and `manage_token_hash` reach nobody.
-| `GET /admin/availability` | chain feasibility for the manual-booking drawer, same request shape as the public `GET /availability`; `reservant_manage_bookings` or `reservant_view_own_calendar` |
-| `GET\|POST /admin/services`, `GET\|PUT\|DELETE /admin/services/{id}` | service catalog CRUD; `reservant_manage_settings` throughout, except the collection `GET`, which also answers `reservant_manage_bookings` (the manual-booking drawer reads the catalog) |
+| `GET /admin/availability` | chain feasibility for the manual-booking wizard, same request shape as the public `GET /availability`; `reservant_manage_bookings` or `reservant_view_own_calendar` |
+| `GET\|POST /admin/services`, `GET\|PUT\|DELETE /admin/services/{id}` | service catalog CRUD; `reservant_manage_settings` throughout, except the collection `GET`, which also answers `reservant_manage_bookings` (the manual-booking wizard reads the catalog). `PUT` refuses a CHANGE of `seat_map_id` - map added, removed, or swapped - with 409 `seating_locked` while any booking currently blocks the service (the section 2.1 predicate, so cancelled and expired bookings free it again): an event uses a seat map or plain capacity, never both, and it cannot switch once booked. Re-sending the unchanged value is not a switch and always passes - the admin editor re-sends every field on save. A CHANGE of `type` is refused the same way with 409 `type_locked`, on the same predicate: turning a booked event into an appointment strands its occurrences and every item claiming a place on them, and the reverse strands items holding a resource on a service that no longer generates slots. Both `GET`s carry a computed `has_active_bookings` per service. |
 | `GET\|POST /admin/resources`, `GET\|PUT\|DELETE /admin/resources/{id}` | staff CRUD - identity, linked WP user, services performed, weekly rules; `reservant_manage_settings` throughout, except the collection `GET`, which also answers `reservant_manage_bookings` |
 | `POST\|DELETE /admin/resources/{id}/exceptions` | one resource's own blackout dates; `reservant_manage_settings` |
 | `GET\|POST\|DELETE /admin/exceptions` | business-wide blackout dates (`GET` also lists a single resource's own, via `resource_id`); `reservant_manage_settings` |
 | `GET\|POST /admin/occurrences`, `PUT\|DELETE /admin/occurrences/{id}` | event occurrences; `reservant_manage_settings` |
-| `GET\|POST /admin/seat-maps`, `GET\|PUT\|DELETE /admin/seat-maps/{id}` | seat grid specs; `reservant_manage_settings` |
+| `POST /admin/occurrences/batch` | one run of occurrences, all or nothing in a single transaction; `reservant_manage_settings`. Takes `service_id`, one shared `capacity`, and `occurrences` - a list of up to 200 explicit `{start_utc, end_utc}` pairs. The route knows nothing about recurrence: the admin's repeat rules are expanded to dates on the CLIENT (`occurrenceRule.ts`), so the rows land independent and indistinguishable from ones created one at a time. Per entry it applies exactly `POST /admin/occurrences`'s rules, duplicates included, which are accepted here as they are there |
+| `GET\|POST /admin/seat-maps`, `GET\|PUT\|DELETE /admin/seat-maps/{id}` | the grid editor's CRUD; `reservant_manage_settings`. The body is a structured layout - `grid` {rows, cols}, `zones` [{name, palette_slot, kind, amount}], `seats` [{row, col, name?, zone?}] with `zone` indexing the payload's zone list - validated by `SeatMapLayout` (26x40 cap, unique labels, modifier ranges). A PUT that replaces the layout re-derives capacity for every occurrence of every service pointing at the map, inside the save transaction; a name-only PUT renames without touching the grid. The 409 `referenced` claim lock is unchanged |
 | `GET\|PUT /admin/settings` | plugin settings; `reservant_manage_settings` |
 | `GET\|POST\|DELETE /admin/license` | the site's license: read the status, activate a key, deactivate. `reservant_manage_settings`, and deliberately NOT the license gate below - this is the way back. `POST` takes `key`; all three answer the same payload (`Rest\Admin\LicensePayload`): `state`, `active`, `masked_key`, `domain`, `last_checked_at`, `grace_ends_at`. The plaintext key never crosses the wire in either direction of a response |
 
@@ -599,8 +875,10 @@ shop owner reads what the plugin does and, in particular, what a lapsed license 
 version history and ships beside it, because `readme.txt`'s `== Changelog ==` deliberately carries
 only the CURRENT release and points there for everything earlier: the same history maintained in
 two files drifts apart inside one release, so one of them is the record and the other is a pointer.
-Neither claims a license the project has not chosen - `composer.json` says `proprietary`,
-`reservant.php` carries no `License:` header, and there is no LICENSE file to point one at.
+Neither claims a license the project has not chosen. `composer.json` says `proprietary` and both
+`reservant.php` and `readme.txt` now carry `License: Proprietary` to agree with it - but there is
+still no LICENSE file and no `License URI`, because the terms themselves have not been written and
+pointing at a document that does not exist is worse than saying nothing.
 
 **The version lives in exactly two places, both in `reservant.php`:** the `Version:` plugin header
 and `RESERVANT_VERSION`. `composer package` refuses to run when they disagree, and nothing else in
@@ -656,16 +934,94 @@ UI, not data.
    (see section 5), the Settings screen's License section, `composer package` and the shipped
    `readme.txt`/`CHANGELOG.md`.
 
+10. **P9** Modular packaging and the type-driven admin (section 1.1). The whole of it lands in
+   one phase, in this order, because each step is the seam the next one reads:
+   - `Licensing\Feature`, `Licensing\Entitlements`, and `entitlements` as a required constructor
+     argument on `LicenseStatus`. The `reservant_license` row gains the resolved slug list and the
+     raw vendor identifier; `EntitlementResolver` goes in beside `LicenseManager` behind
+     `Providers`; `activate()` and `revalidate()` are the only methods that resolve, and the one
+     that writes a SMALLER set records the narrowing the floor screens then announce.
+   - The REST boundary, both halves: the `self::route( Feature $owner, ... )` wrapper over all 22
+     admin routes, the body check on the shared ones, `ServiceRepository::allActive()` filtered for
+     the public catalog, and the new `/admin/opening-hours`.
+   - The chassis: `AdminPage::navigation()` filtering `NAV` by entitlement as well as capability,
+     the contextual catalog label, and `entitlements` at the top level of the SPA's boot config.
+   - `Plugin::boot()`'s existing version-gated block gains BOTH one-time writes, and it is named
+     once here rather than twice: the grandfathering migration granting all four features to any
+     licence row that already exists, and the implicit `reservant_resources` row whose id lands in
+     `reservant_implicit_resource_id`. `LocalKeyLicense` now fakes TWO things rather than one - a
+     valid key AND a full entitlement set for any key it accepts - and its docblock has to say the
+     second one out loud, or the development site's own `revalidate()` overwrites the grant within
+     24 hours and the gate looks broken.
+   - The screens: the catalog as one tabbed list with one "New service" menu button (a single
+     button opening the two typed choices; it collapses to a plain typed button on a one-module
+     site - the split button whose primary followed the tab was tried and overruled), the event
+     detail page that IS its dates with the run composer already open while no date is filed, the
+     appointment detail page as named sections, the same full-page shell for a staff member's and
+     a seat map's editor (a Set up record edits on a page; the Today side's transient acts - a
+     booking's detail, the manual booking, an occurrence edit - open as centred modals: the
+     right-hand drawer shell was tried and overruled, every dialog sits in the middle now, wide
+     where its content earns it). The seat map's page IS the grid since the zones wave: a
+     paintable tile canvas (Select / Seats / zone brushes / Erase, drag to sweep), auto names
+     recomputed live (rows letter over occupied rows, numbers run across gaps the way theatres
+     number across aisles), a fill helper for the boring rectangle, and a zones panel whose
+     modifiers show resolved against the site currency. The manual-booking wizard books EVENTS
+     too: the first service select carries an Events optgroup, and choosing one swaps the when
+     step for the occurrences panel with the seat grid (or a places count) below - the same picker
+     shape the widget's visitors get, priced off the same seats endpoint. The calendar
+     and bookings filters, Settings sectioned with Opening hours in it, and the three derived
+     occurrence fields (`occurrences_total`, `occurrences_upcoming`, `next_start_utc`) computed for
+     the whole catalog in one grouped query and folded in by `ServicesAdminController::present()`,
+     the shape `has_active_bookings` already set. Both counts EXCLUDE cancelled occurrences, and
+     the event detail page's own header uses the same rule so the row and the page cannot disagree.
+     The row reads "7 upcoming of 24" with the next date beneath, "0 upcoming of 24" for a season
+     that has finished or been called off, and "No dates yet" for an event with nothing filed - the
+     "of 24" is what tells the last two apart, and the second line is absent in both because
+     `next_start_utc` is null rather than because a rule says so.
+   - Three defects found while planning, none of which is caused by packaging and two of which are
+     live today. `BookingRepository::calendarRows()` returns event booking ITEMS, and an event files
+     one item per seat, so a seat-mapped occurrence of eighteen draws nineteen grey blocks in one
+     hour and a staff filter then hides all eighteen while the banner stays: an event draws its
+     OCCURRENCE and nothing else. `BookingModal.tsx` (then a drawer) printed "Any staff" for an event item, naming a
+     choice that does not exist for an event. And a mount point whose preselected service has left
+     the catalog is a dead end - `initialStep()` never consults the catalog, `prevOf()` gives no
+     Back, and `GET /availability` answers 404 with "That booking is no longer available." on a page
+     where nobody has booked anything - fixed by falling back to the service step, with the empty
+     state `ServicePicker` has never had. A fourth is owner-facing copy rather than behaviour, and it
+     reaches customers: the Settings screen's reminder help text and `EmailCatalog::choices()`'s
+     label for `booking_reminder` both say "appointment" where they mean "booking", which is simply
+     wrong on an events-only site. Reworded once to neutral language rather than varied by
+     packaging, with the same sweep run over the rest of the admin.
+   - Testing is three layers and no new gate. Jest owns all nine packagings, because it already
+     stubs `window.reservantAdmin` and the entitlement set rides on it. `composer test:integration`
+     owns route registration and the body checks, and those assertions are PER FEATURE rather than
+     per combination - four features times entitled and unentitled, plus the orphan case and the
+     empty set - which is also the only place `GET /occurrences/{id}/seats` can be exercised, since
+     nothing calls it. Playwright gets exactly ONE new spec, events-only without seat maps, an owner
+     filing a date and a customer booking it; the two existing specs cannot be parameterised at all,
+     being appointments-and-staff flows by construction. A spec flips packaging with
+     `wp option patch` on the licence row and restores all four slugs deterministically, never with
+     `RESERVANT_ENTITLEMENTS`, which lives in `.wp-env.json` and would need a restart. It runs
+     against `wp-env`, never the development site, whose real licence row would fight its own
+     `revalidate()`.
+
 **v1.1 - approval queue.** Statuses and columns already exist. Adds the admin inbox, signed
 approve/reject links with a one-click confirm page, and nag + timeout jobs. The approval ->
 `awaiting_payment` -> payment-link path is NOT among them: P7 built it, because an approval-gated
 `online` service that can never take money is not a shippable half.
 
-**v1.2 - assigned seats.** Seat picker in the widget. The admin builder is a **text spec**
-("rows A-J, 12 per row, aisle after 6"), not a drag-and-drop canvas - identical data model, a
-fraction of the work. A canvas editor happens only if customers actually ask for it.
+**v1.2 - assigned seats.** Seat picker in the widget. Until it ships, a grid event is already
+bookable everywhere: a hold that names no seats has them assigned by the house
+(`HoldBooking::assignSeats()`, under the occurrence lock - adjacent where a single row holds a
+long enough run, front-most otherwise), so the picker upgrades WHO chooses, not whether a customer
+can book. The admin builder is a **text spec** ("rows A-J, 12 per row, aisle after 6"), not a
+drag-and-drop canvas - identical data model, a fraction of the work. A canvas editor happens only
+if customers actually ask for it.
 
-Ship v1.0 to one real salon and watch it run before starting v1.2.
+There is no live install to sequence around. Nothing here has reached a paying customer, there
+are no keys in the wild to backfill and no site to disturb, so P9 lands whole and now rather than
+waiting behind a v1.0 that has not happened. Watching it run at one real salon is still the right
+step before the seat picker; it just comes after P9, not before it.
 
 ---
 
@@ -685,8 +1041,51 @@ Ship v1.0 to one real salon and watch it run before starting v1.2.
 - Processing gaps always release the staff member (no per-service opt-out in v1).
 - A chain is priced as the sum of its segments; no bundle discounts.
 - Seats are undifferentiated in price; no adjacency guarantee when booking several at once
-  (the picker suggests adjacent seats, but nothing enforces it).
-- An event either uses a seat map or plain capacity - never both, and it can't switch once booked.
+  (the picker suggests adjacent seats, but nothing enforces it - and the house assignment that
+  stands in for the picker until v1.2 prefers a single-row run but falls back to the first free
+  seats in reading order rather than refuse).
+- An event either uses a seat map or plain capacity - never both. That is a rule about the
+  DATA: every claimed place on a grid occurrence is claimed by name (one item per seat,
+  `seat_claim` set), and a request that names no seats does not breach it, because the house
+  names them at hold time instead (`HoldBooking::assignSeats()`). The other half, that it cannot
+  switch once booked, is no longer an assumption: section 5 enforces it with `seating_locked`.
+- A repeat that cannot be honoured in a given period SKIPS it rather than moving to a nearby date:
+  a monthly run on the 31st has no February date, and a "fifth Monday" rule produces nothing in the
+  two months out of three that have four. Clamping to the 28th would put an occurrence on a date nobody
+  chose.
+- One run files at most 200 occurrences, held by both the client (`occurrenceRule.ts`'s `MAX_RUN`)
+  and the server (`OccurrencesAdminController::MAX_BATCH`). Longer seasons are entered as a second
+  run starting after the first ends.
+- One `reminder_lead_hours` covers both booking types. A site running classes and haircuts may
+  genuinely want twenty-four hours before one and two before the other; splitting it would want to
+  be per SERVICE before it was per type, and that is a product decision nobody has taken.
+- An event whose dates have all passed still appears in the public catalog while its status is
+  active, so a visitor can pick it and reach an occurrence picker with nothing in it. Hiding it
+  would overrule the owner's own active/inactive switch, which is the one control that exists for
+  exactly this; the catalog row's "0 upcoming of 24" is the prompt to use it.
+- A summary of an event's dates counts what still stands: cancelled occurrences are excluded from
+  both the catalog row and the detail page header, while the detail page's own table still lists
+  them. Occurrences soft-cancel and are never deleted, so the two rules have to be stated together.
 - Approval decisions are made by admins or by the staff member assigned to the booking.
 - Currency comes from WooCommerce when active, otherwise a plugin setting.
 - Multisite is untested and unsupported; it must not fatal, but nothing more is promised.
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Issues, specs and wayfinder maps live as markdown under `.scratch/`, which is gitignored: this
+repository is public and planning material for a premium product does not belong in an indexed
+tracker. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles, each label string equal to its name. See
+`docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` and one `docs/adr/` at the repository root. Neither exists yet
+and neither is created upfront. See `docs/agents/domain.md`.

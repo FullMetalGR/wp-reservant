@@ -1,0 +1,61 @@
+// =============================================================================
+// Turns the settings maps into CSS custom properties.
+//
+// This file contains no design decisions. It is the mechanical step between
+// `_settings.scss` and everything that reads a colour, and it exists so that
+// adding a colour means editing one map rather than three theme blocks.
+//
+// Theme policy: light is the default, and dark applies only when something
+// explicitly asks for it via `data-rv-theme="dark"`.
+//
+// `prefers-color-scheme` is deliberately NOT honoured on its own. wp-admin has
+// no dark mode, so an operator whose laptop is set to dark would click into
+// Reservant and watch one screen in a light admin turn dark on them. The dark
+// palette is built and ready; a setting will choose it. Surprise is not a
+// feature in software somebody uses all day.
+// =============================================================================
+
+@use 'sass:map';
+@use 'settings' as s;
+
+// Emits one theme's tokens, and tells the browser which way round the page is.
+//
+// `color-scheme` is not decoration. Checkboxes, radios, select menus, the native date and time
+// pickers and the scrollbars are all drawn by the browser, not by this stylesheet, and without it
+// they keep their light rendering - a white checkbox sitting in a dark table, and a date picker
+// that opens as a white sheet.
+@mixin theme($name) {
+	@if $name == dark {
+		color-scheme: dark;
+	} @else {
+		color-scheme: light;
+	}
+
+	@each $key, $value in map.get(s.$themes, $name) {
+		--rv-#{$key}: #{$value};
+	}
+}
+
+.reservant-admin {
+	@include theme(light);
+
+	// Structure. Read by patterns that need a number rather than a colour.
+	--rv-rail-width: #{s.$rail-width};
+	--rv-gutter-width: #{s.$gutter-width};
+	--rv-hour-height: #{s.$hour-height};
+	--rv-row-height: #{s.$row-height};
+	--rv-field-height: #{s.$field-height};
+	--rv-motion: #{s.$motion};
+
+	&[data-rv-theme='dark'] {
+		@include theme(dark);
+	}
+}
+
+// An operator who has asked their whole system for dark, and asked Reservant for
+// "match my system", gets it. Both conditions, never just the one.
+@media (prefers-color-scheme: dark) {
+	.reservant-admin[data-rv-theme='auto'] {
+		@include theme(dark);
+	}
+}

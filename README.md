@@ -33,7 +33,8 @@ and the whole approval queue keep running. `composer package` builds the distrib
 `readme.txt` plus `CHANGELOG.md` ship inside it. That was the last milestone before v1.0; what
 remains is QA.
 
-See `AGENTS.md` for the full product spec, invariants, schema, and conventions.
+The product invariants and conventions live in the source docblocks, and the test suites
+pin them.
 
 ## Requirements
 

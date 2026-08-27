@@ -3,8 +3,12 @@ declare( strict_types=1 );
 
 namespace Reservant\Tests\Integration\Licensing;
 
+use Reservant\Licensing\EntitlementResolver;
+use Reservant\Licensing\Entitlements;
+use Reservant\Licensing\Feature;
 use Reservant\Licensing\LicenseState;
 use Reservant\Licensing\LocalKeyLicense;
+use Reservant\Licensing\Providers;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
@@ -287,5 +291,153 @@ final class LicenseManagerTest extends ReservantTestCase {
 		self::assertStringNotContainsString( self::KEY, $status->maskedKey );
 		self::assertStringNotContainsString( 'RSVT-TEST', $status->maskedKey );
 		self::assertSame( 'WXYZ', substr( $status->maskedKey, -4 ) );
+	}
+
+	/**
+	 * The stub now fakes TWO things, and the second is easy to miss.
+	 *
+	 * Faking "is this key genuine" was always its job. Faking the ENTITLEMENT SET is new and is
+	 * forced by how the real thing works: a set is resolved from a plan identifier that no local key
+	 * carries, so a stub that accepted the key and resolved nothing would leave the development site
+	 * holding an active licence entitled to NOTHING - every catalog screen gone and every feature
+	 * route 404, with the gate looking broken precisely where it is working. Worse, it would not
+	 * even show up at activation: `revalidate()` runs daily and would overwrite a grandfathered
+	 * grant within 24 hours.
+	 */
+	public function test_the_development_stub_grants_every_unit_to_a_key_it_accepts(): void {
+		$status = $this->accepting()->activate( self::KEY, $this->instant( '2026-01-01 09:00:00' ) );
+
+		$this->assertSame( LicenseState::Active, $status->state );
+		foreach ( Feature::cases() as $feature ) {
+			$this->assertTrue(
+				$status->entitlements->allows( $feature ),
+				$feature->value . ' should be granted by the development stub'
+			);
+		}
+	}
+
+	/**
+	 * The manager DELEGATES what a plan buys rather than deciding it.
+	 *
+	 * This is the seam the whole packaging layer hangs off: a remote validator answers with a plan
+	 * identifier, and the mapping from that onto `Feature` cases has to be replaceable without
+	 * touching the state machine. The stub granting all four is a fake living in ONE place
+	 * (`LocalPlanResolver`), not a hardcode inside `activate()` - and this proves it, because a
+	 * resolver that says "events only" produces an events-only licence through the same call.
+	 */
+	public function test_activation_asks_the_resolver_what_the_plan_buys_rather_than_deciding_itself(): void {
+		$spy = new SpyEntitlementResolver( Entitlements::fromSlugs( array( 'events' ) ) );
+		Providers::reset();
+		add_filter( 'reservant/entitlement_resolver', static fn (): EntitlementResolver => $spy, 10, 1 );
+
+		$status = $this->accepting()->activate( self::KEY, $this->instant( '2026-03-01 09:00:00' ) );
+
+		self::assertCount( 1, $spy->asked, 'exactly one resolve per activation' );
+		self::assertNotSame( '', $spy->asked[0], 'the manager has to name the plan its validator reported' );
+		self::assertTrue( $status->entitlements->allows( Feature::Events ) );
+		self::assertFalse( $status->entitlements->allows( Feature::Appointments ) );
+	}
+
+	/**
+	 * The raw vendor identifier is kept beside the resolved set, and survives the round trip.
+	 *
+	 * Asserted as "what activation said is what a later read says" rather than against a literal,
+	 * because the literal is the stub's fake and would be testing the placeholder rather than the
+	 * storage. What matters is that the row remembers what the validator called this licence: when
+	 * an owner writes in, the first question is which plan their site thinks it is on, and a slug
+	 * list cannot answer it - `appointments,events` is what the plan GRANTED, not what it was.
+	 */
+	public function test_the_plan_a_validator_named_survives_into_a_later_read(): void {
+		$now = $this->instant( '2026-03-01 09:00:00' );
+
+		$activated = $this->accepting()->activate( self::KEY, $now );
+
+		self::assertNotSame( '', $activated->plan );
+		self::assertSame( $activated->plan, $this->accepting()->status( $now )->plan );
+	}
+
+	/**
+	 * A daily re-check is how a plan CHANGE reaches a site, so it resolves again rather than
+	 * carrying the set it activated with. This is the mechanism the temporary grandfathering grant
+	 * relies on to expire: nothing has to remember that a grant was temporary, because a successful
+	 * resolve simply overwrites it.
+	 */
+	public function test_a_recheck_resolves_the_plan_again_rather_than_keeping_what_activation_stored(): void {
+		$this->accepting()->activate( self::KEY, $this->instant( '2026-03-01 09:00:00' ) );
+
+		$this->useResolver( Entitlements::fromSlugs( array( 'events' ) ) );
+		$status = $this->accepting()->revalidate( $this->instant( '2026-03-02 09:00:00' ) );
+
+		self::assertTrue( $status->entitlements->allows( Feature::Events ) );
+		self::assertFalse( $status->entitlements->allows( Feature::Appointments ) );
+	}
+
+	/**
+	 * And when it buys LESS, the row remembers exactly what went.
+	 *
+	 * Without this an owner meets a plugin that changed shape overnight with nothing on any screen
+	 * saying so - the temporary grandfathering grant makes that a certainty rather than a risk,
+	 * since every site upgrading into packaging is entitled to all four until its first re-check.
+	 *
+	 * A plain slug list, NOT an `Entitlements`: the lost set is frequently an addon whose module
+	 * stayed, and `Entitlements` would drop a lone `staff` as an orphan - naming nothing at all in
+	 * the one case the owner most needs named.
+	 */
+	public function test_a_recheck_that_buys_less_records_which_units_went(): void {
+		$this->accepting()->activate( self::KEY, $this->instant( '2026-03-01 09:00:00' ) );
+
+		$this->useResolver( Entitlements::fromSlugs( array( 'appointments', 'events' ) ) );
+		$status = $this->accepting()->revalidate( $this->instant( '2026-03-02 09:00:00' ) );
+
+		self::assertSame( array( 'staff', 'seat-maps' ), $status->narrowed );
+	}
+
+	/** The control: a re-check that changes nothing announces nothing. */
+	public function test_a_recheck_that_buys_the_same_thing_records_no_narrowing(): void {
+		$this->accepting()->activate( self::KEY, $this->instant( '2026-03-01 09:00:00' ) );
+
+		$status = $this->accepting()->revalidate( $this->instant( '2026-03-02 09:00:00' ) );
+
+		self::assertSame( array(), $status->narrowed );
+	}
+
+	/**
+	 * A narrowing SURVIVES the re-checks that follow it, and only a change clears it.
+	 *
+	 * The daily job would otherwise erase the notice within 24 hours - long before an owner who
+	 * logs in on Monday sees what changed on Saturday - because every check after the narrowing one
+	 * resolves the same, now-smaller plan and would read as "nothing to report".
+	 */
+	public function test_a_narrowing_outlives_the_rechecks_that_follow_it(): void {
+		$this->accepting()->activate( self::KEY, $this->instant( '2026-03-01 09:00:00' ) );
+		$this->useResolver( Entitlements::fromSlugs( array( 'events' ) ) );
+		$this->accepting()->revalidate( $this->instant( '2026-03-02 09:00:00' ) );
+
+		$later = $this->accepting()->revalidate( $this->instant( '2026-03-03 09:00:00' ) );
+
+		self::assertSame( array( 'appointments', 'staff', 'seat-maps' ), $later->narrowed );
+	}
+
+	/** Buying it back clears it: a notice naming features the site has again is worse than none. */
+	public function test_buying_a_unit_back_clears_the_narrowing(): void {
+		$this->accepting()->activate( self::KEY, $this->instant( '2026-03-01 09:00:00' ) );
+		$this->useResolver( Entitlements::fromSlugs( array( 'events' ) ) );
+		$this->accepting()->revalidate( $this->instant( '2026-03-02 09:00:00' ) );
+
+		$this->useResolver( Entitlements::fromSlugs( array( 'appointments', 'events' ) ) );
+		$restored = $this->accepting()->revalidate( $this->instant( '2026-03-03 09:00:00' ) );
+
+		self::assertSame( array(), $restored->narrowed );
+	}
+
+	/** Install a resolver that answers with this set whatever plan it is handed. */
+	private function useResolver( Entitlements $answer ): void {
+		Providers::reset();
+		add_filter(
+			'reservant/entitlement_resolver',
+			static fn (): EntitlementResolver => new SpyEntitlementResolver( $answer ),
+			10,
+			1
+		);
 	}
 }

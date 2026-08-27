@@ -4,7 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Application\Payment;
 
 /**
- * The one seam between this plugin and whatever takes the money (AGENTS.md section 6).
+ * The one seam between this plugin and whatever takes the money.
  *
  * **No WooCommerce class, function or constant may be referenced outside
  * `src/Integrations/WooCommerce/`.** That rule is what this interface exists to make keepable:
@@ -47,7 +47,7 @@ interface PaymentProvider {
 
 	/**
 	 * Create the one order that belongs to this booking - one order per booking, one line item per
-	 * booking item (AGENTS.md section 6) - and report its id for `bookings.wc_order_id`.
+	 * booking item - and report its id for `bookings.wc_order_id`.
 	 *
 	 * Returns null when this provider cannot create orders at all. It does NOT return null for an
 	 * ordinary failure: that is an exception, because a booking that believes it is awaiting payment
@@ -62,7 +62,7 @@ interface PaymentProvider {
 
 	/**
 	 * Where a guest takes THIS booking to pay, before any order for it exists - the entry to the
-	 * non-approval flow of AGENTS.md section 6 ("hold -> cart -> order paid -> `ConfirmBooking`").
+	 * non-approval flow (hold -> cart -> order paid -> `ConfirmBooking`).
 	 *
 	 * Null means "not here, not now", and it is the ordinary answer rather than a failure: a free or
 	 * onsite booking, a booking waiting on a human, one that already has its order, or a site whose
@@ -73,7 +73,7 @@ interface PaymentProvider {
 	 * approval flow). Here there is no order yet and there must not be one: on this flow the order is
 	 * what checkout produces.
 	 *
-	 * The manage token is the guest's own plaintext credential (AGENTS.md section 5), passed because
+	 * The manage token is the guest's own plaintext credential, passed because
 	 * it exists only at the moment a hold is created and the door the URL leads to has to verify the
 	 * arriving guest exactly as every other guest surface does. A provider must not store it.
 	 *
@@ -85,8 +85,8 @@ interface PaymentProvider {
 	/**
 	 * Leave a note on the order for the owner - the cancellation path.
 	 *
-	 * Deliberately not "refund". AGENTS.md section 6 is explicit that taxes, invoicing and refunds
-	 * are WooCommerce's job and that this plugin never issues a refund by itself in v1; a
+	 * Deliberately not "refund": taxes, invoicing and refunds are WooCommerce's job, and this
+	 * plugin never issues a refund by itself in v1; a
 	 * cancellation flags the order and a human decides what the customer is owed.
 	 */
 	public function flagOrder( int $orderId, string $note ): void;

@@ -40,19 +40,31 @@ final class LicenseRecord {
 	 */
 	public const GRACE_DAYS = 14;
 
+	/**
+	 * Marks the one-time grandfathering as done.
+	 *
+	 * Its OWN option rather than a reading of `reservant_version`, which advances on every release:
+	 * a grant keyed to "the version changed" would re-run forever, and each re-run would silently
+	 * undo whatever downgrade the daily re-check had correctly applied since the last one.
+	 */
+	private const GRANDFATHERED = 'reservant_entitlements_grandfathered';
+
 	private const STORED_FORMAT = 'Y-m-d H:i:s';
 
-	/** @var array{key:string,domain:string,last_check:string,grace_started:string,rejected:bool} */
+	/** @var array{key:string,domain:string,last_check:string,grace_started:string,rejected:bool,entitlements:list<string>,plan:string,narrowed:list<string>} */
 	private const EMPTY = array(
 		'key'           => '',
 		'domain'        => '',
 		'last_check'    => '',
 		'grace_started' => '',
 		'rejected'      => false,
+		'entitlements'  => array(),
+		'plan'          => '',
+		'narrowed'      => array(),
 	);
 
 	/**
-	 * @param array{key:string,domain:string,last_check:string,grace_started:string,rejected:bool} $values
+	 * @param array{key:string,domain:string,last_check:string,grace_started:string,rejected:bool,entitlements:list<string>,plan:string,narrowed:list<string>} $values
 	 */
 	private function __construct( private readonly array $values ) {}
 
@@ -85,6 +97,15 @@ final class LicenseRecord {
 				'last_check'    => self::timestampOrEmpty( $stored['last_check'] ?? null ),
 				'grace_started' => self::timestampOrEmpty( $stored['grace_started'] ?? null ),
 				'rejected'      => is_bool( $rejected ) ? $rejected : false,
+				// Through the value object and back, so a junk row degrades to "entitled to
+				// nothing" rather than throwing - the same leniency the four fields above get,
+				// and the direction a corrupt row has to fall for a paid feature.
+				'entitlements'  => Entitlements::fromSlugs( is_array( $stored['entitlements'] ?? null ) ? $stored['entitlements'] : array() )->toSlugs(),
+				'plan'          => is_string( $stored['plan'] ?? null ) ? $stored['plan'] : '',
+				// Filtered to slugs this build knows, so a junk row cannot put arbitrary strings on
+				// an admin screen; unlike `entitlements` it is NOT put through `Entitlements`, which
+				// would drop a lone addon and lose the very fact the notice exists to state.
+				'narrowed'      => self::knownSlugs( $stored['narrowed'] ?? null ),
 			)
 		);
 	}
@@ -101,7 +122,7 @@ final class LicenseRecord {
 	 * carrying a stale grace clock or an old domain across a fresh, successful activation would let
 	 * a site inherit a failure that no longer describes it.
 	 */
-	public static function activated( string $key, string $domain, \DateTimeImmutable $nowUtc ): self {
+	public static function activated( string $key, string $domain, \DateTimeImmutable $nowUtc, Entitlements $entitlements, string $plan = '' ): self {
 		return new self(
 			array(
 				'key'           => $key,
@@ -109,6 +130,11 @@ final class LicenseRecord {
 				'last_check'    => self::format( $nowUtc ),
 				'grace_started' => '',
 				'rejected'      => false,
+				'entitlements'  => $entitlements->toSlugs(),
+				'plan'          => $plan,
+				// A fresh activation REPLACES, so it starts with nothing to announce - whatever a
+				// previous plan took away is not news about the licence just installed.
+				'narrowed'      => array(),
 			)
 		);
 	}
@@ -130,6 +156,12 @@ final class LicenseRecord {
 				'last_check'    => '',
 				'grace_started' => '',
 				'rejected'      => true,
+				// A refused key resolved nothing, so there is nothing to store. `statusAt()` would
+				// answer `none()` for an Invalid state anyway; writing the empty list keeps the row
+				// from claiming a grant the state does not honour.
+				'entitlements'  => array(),
+				'plan'          => '',
+				'narrowed'      => array(),
 			)
 		);
 	}
@@ -138,8 +170,15 @@ final class LicenseRecord {
 	 * The validator said yes again. Clears the grace clock AND the rejection: a key that has become
 	 * good (the invoice was paid, the seat was freed) should recover on its own rather than needing
 	 * the owner to re-paste the same characters.
+	 *
+	 * It also RE-RESOLVES what the plan buys, which is how a plan change reaches a site at all and
+	 * how the temporary grandfathering grant expires without anything having to remember that it
+	 * was temporary.
+	 *
+	 * @param Entitlements $entitlements What the plan resolves to NOW.
+	 * @param string       $plan         The identifier it resolved from, stored verbatim.
 	 */
-	public function withSuccessfulCheck( \DateTimeImmutable $nowUtc ): self {
+	public function withSuccessfulCheck( \DateTimeImmutable $nowUtc, Entitlements $entitlements, string $plan ): self {
 		return new self(
 			array(
 				'key'           => $this->values['key'],
@@ -147,8 +186,40 @@ final class LicenseRecord {
 				'last_check'    => self::format( $nowUtc ),
 				'grace_started' => '',
 				'rejected'      => false,
+				'entitlements'  => $entitlements->toSlugs(),
+				'plan'          => $plan,
+				'narrowed'      => $this->narrowingAgainst( $entitlements ),
 			)
 		);
+	}
+
+	/**
+	 * What to remember about a resolve that has just landed: what it TOOK AWAY, or what was already
+	 * remembered, or nothing.
+	 *
+	 * Three cases, and the middle one is the one worth stating. A re-check that resolves the SAME
+	 * set keeps whatever is already recorded, because the daily job would otherwise erase the notice
+	 * within 24 hours - long before an owner who logs in on Monday could see what changed on
+	 * Saturday. A resolve that takes something away replaces the record with what it took. And a
+	 * resolve that gives something back clears it, because a notice naming features the site has
+	 * again is worse than no notice at all.
+	 *
+	 * There is no fourth case for dismissal. The record describes the licence, not the reader, and
+	 * a screen that wants to stop showing it is describing a preference - which is a thing the
+	 * screen owns, exactly as `Admin\PaymentNotice` does.
+	 *
+	 * @return list<string>
+	 */
+	private function narrowingAgainst( Entitlements $entitlements ): array {
+		$before = $this->values['entitlements'];
+		$after  = $entitlements->toSlugs();
+
+		$lost = array_values( array_diff( $before, $after ) );
+		if ( array() !== $lost ) {
+			return $lost;
+		}
+
+		return $before === $after ? $this->values['narrowed'] : array();
 	}
 
 	/**
@@ -171,12 +242,56 @@ final class LicenseRecord {
 				'last_check'    => $this->values['last_check'],
 				'grace_started' => self::format( $nowUtc ),
 				'rejected'      => false,
+				'entitlements'  => $this->values['entitlements'],
+				'plan'          => $this->values['plan'],
+				'narrowed'      => $this->values['narrowed'],
 			)
 		);
 	}
 
+	/**
+	 * Grant all four units to a licence row that predates entitlements - ONCE, on upgrade.
+	 *
+	 * A pre-packaging row carries no unit list, and `fromStored()` reads an absent list as "entitled
+	 * to nothing" - which is the only safe reading of a row somebody has tampered with, and exactly
+	 * the wrong one applied to every existing customer at once. Without this, installing the update
+	 * turns a paying site's catalog screens off.
+	 *
+	 * **The grant is temporary and nothing has to remember that it is.** The daily re-check resolves
+	 * the real plan and overwrites this, so a grandfathered site on a narrower plan downgrades within
+	 * 24 hours and gets a narrowing notice naming what went. That is why this can be a blunt "grant
+	 * everything" rather than a guess at what each site bought: it is a floor under the 24 hours, not
+	 * a decision about anybody's licence.
+	 *
+	 * A row that ALREADY names its units is left alone, and a site with no row is not handed one -
+	 * there is nothing to restore in either case. The marker advances regardless, so the question is
+	 * asked exactly once in a site's lifetime.
+	 */
+	public static function grandfatherExistingInstalls(): void {
+		if ( '' !== (string) get_option( self::GRANDFATHERED, '' ) ) {
+			return;
+		}
+		update_option( self::GRANDFATHERED, '1', false );
+
+		$stored = get_option( self::OPTION );
+		if ( ! is_array( $stored ) || array() === $stored ) {
+			return;
+		}
+		if ( array() !== ( is_array( $stored['entitlements'] ?? null ) ? $stored['entitlements'] : array() ) ) {
+			return;
+		}
+
+		// Through `fromStored()` so the rest of the row gets the same coercion any read gives it -
+		// this is the one write in the class that starts from bytes somebody else's version wrote.
+		$values                 = self::fromStored( $stored )->values;
+		$values['entitlements'] = Entitlements::all()->toSlugs();
+		( new self( $values ) )->persist();
+	}
+
 	public function persist(): void {
 		update_option( self::OPTION, $this->values, false );
+		// The stored slug list has just changed, so the answer derived from it is stale.
+		SiteEntitlements::reset();
 	}
 
 	/**
@@ -187,6 +302,32 @@ final class LicenseRecord {
 	 */
 	public static function clear(): void {
 		delete_option( self::OPTION );
+		// Same reason as `persist()`: this site's features changed with the row.
+		SiteEntitlements::reset();
+	}
+
+	/**
+	 * The slugs of this build's own units, in canonical order, from whatever was stored.
+	 *
+	 * Deliberately not `Entitlements::fromSlugs()->toSlugs()`: that would drop an addon whose module
+	 * is absent, and a narrowing record is very often exactly that - `staff` gone while
+	 * `appointments` stayed. Filtering to KNOWN slugs still keeps a corrupt row from putting
+	 * arbitrary strings on an admin screen, which is the part that matters.
+	 *
+	 * @return list<string>
+	 */
+	private static function knownSlugs( mixed $stored ): array {
+		if ( ! is_array( $stored ) ) {
+			return array();
+		}
+
+		$known = array();
+		foreach ( Feature::cases() as $feature ) {
+			if ( in_array( $feature->value, $stored, true ) ) {
+				$known[] = $feature->value;
+			}
+		}
+		return $known;
 	}
 
 	/** The stored plaintext key, or '' when there is none. Only a validator should ever want this. */
@@ -220,7 +361,7 @@ final class LicenseRecord {
 	 */
 	public function statusAt( \DateTimeImmutable $nowUtc, string $currentDomain ): LicenseStatus {
 		if ( '' === $this->values['key'] ) {
-			return new LicenseStatus( LicenseState::Inactive, '', '', null, null );
+			return $this->statusOf( LicenseState::Inactive, '', '', null, null );
 		}
 
 		$masked    = self::mask( $this->values['key'] );
@@ -228,22 +369,51 @@ final class LicenseRecord {
 		$lastCheck = self::parse( $this->values['last_check'] );
 
 		if ( $domain !== $currentDomain ) {
-			return new LicenseStatus( LicenseState::DomainMismatch, $masked, $domain, $lastCheck, null );
+			return $this->statusOf( LicenseState::DomainMismatch, $masked, $domain, $lastCheck, null );
 		}
 
 		if ( $this->values['rejected'] ) {
-			return new LicenseStatus( LicenseState::Invalid, $masked, $domain, $lastCheck, null );
+			return $this->statusOf( LicenseState::Invalid, $masked, $domain, $lastCheck, null );
 		}
 
 		$graceStarted = self::parse( $this->values['grace_started'] );
 		if ( null !== $graceStarted ) {
 			$deadline = $graceStarted->add( new \DateInterval( 'P' . self::GRACE_DAYS . 'D' ) );
 			return $nowUtc < $deadline
-				? new LicenseStatus( LicenseState::Grace, $masked, $domain, $lastCheck, $deadline )
-				: new LicenseStatus( LicenseState::Invalid, $masked, $domain, $lastCheck, null );
+				? $this->statusOf( LicenseState::Grace, $masked, $domain, $lastCheck, $deadline )
+				: $this->statusOf( LicenseState::Invalid, $masked, $domain, $lastCheck, null );
 		}
 
-		return new LicenseStatus( LicenseState::Active, $masked, $domain, $lastCheck, null );
+		return $this->statusOf( LicenseState::Active, $masked, $domain, $lastCheck, null );
+	}
+
+	/**
+	 * The one place licence STATE turns into an entitlement set:
+	 *
+	 *     $entitlements = $state->isActive() ? $stored : Entitlements::none();
+	 *
+	 * `LicenseState::isActive()` already means "the site may use what it paid for" and is already
+	 * true for exactly `Active` and `Grace`, so `Invalid`, `Inactive` and `DomainMismatch` lock
+	 * without anybody maintaining a list - and a sixth state cannot silently break a list that does
+	 * not exist. `Grace` deliberately does not lock: the window exists because a failing re-check
+	 * cannot be told apart from somebody else's DNS outage, and stripping a paying customer's menus
+	 * over that is the exact failure it was built to prevent.
+	 *
+	 * The two axes stay separate. This decides what a site may USE; `AdminGuard::configureSite()`
+	 * decides whether it may WRITE, and an expired site is refused on both for two different
+	 * reasons.
+	 */
+	private function statusOf( LicenseState $state, string $masked, string $domain, ?\DateTimeImmutable $lastCheck, ?\DateTimeImmutable $graceEnds ): LicenseStatus {
+		return new LicenseStatus(
+			$state,
+			$masked,
+			$domain,
+			$lastCheck,
+			$graceEnds,
+			$state->isActive() ? Entitlements::fromSlugs( $this->values['entitlements'] ) : Entitlements::none(),
+			$this->values['plan'],
+			$this->values['narrowed']
+		);
 	}
 
 	/**

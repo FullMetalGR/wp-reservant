@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { apiFetch } from '../../api/client';
 import { ToastProvider } from '../../components/Toasts';
-import { SeatMapsScreen } from '../SeatMapsScreen';
+import { ApiError } from '../../../shared';
+import { SeatMapsScreen, resetSeatMapLocks } from '../SeatMapsScreen';
 
 jest.mock( '../../api/client', () => ( {
 	...jest.requireActual( '../../api/client' ),
@@ -29,19 +30,15 @@ function renderWithClient( ui: ReactElement ) {
 /**
  * THE WIRE SHAPE, not a hand-written approximation of the TypeScript type.
  *
- * This is a literal transcription of what `GET /admin/seat-maps` puts on the wire: the envelope
- * `{seat_maps: [...]}` from `SeatMapsAdminController::index()`, each row built by that controller's
- * `present()` - `id`/`name`/`spec` from `SeatMapRepository::all()`'s own `SELECT`, plus `seats` from
- * `seatsForMap()` (`id`, `seat_map_id`, `row_label`, `seat_label`, `sort_row`, `sort_col`, `kind`,
- * ordered `sort_row ASC, sort_col ASC`, aisle and blocked cells included because they are geometry
- * the grid must draw). The parsed grid below is what `SeatMapSpec::parse('rows A-B, 2 per row,
- * aisle after 1')` produces: two lettered rows, an aisle cell after the first seat of each.
+ * A literal transcription of what `GET /admin/seat-maps` puts on the wire since the grid editor:
+ * the envelope `{seat_maps: [...]}`, each row built by `SeatMapsAdminController::present()` -
+ * `id`/`name` plus `grid` off the map row, `zones` from `zonesForMap()` and `seats` from
+ * `seatsForMap()` (`seat_label`, boolean `named`, `sort_row`/`sort_col`, nullable `zone_id`,
+ * reading order; only seats exist - the Main Hall's centre column 1 is simply absent).
  *
- * Its counterpart on the server side is
- * `AdminCatalogTest::test_seat_map_list_carries_seats_like_the_single_seat_map_shape`, which asserts
- * against a REAL request that this is in fact the shape PHP emits. The pair is deliberate: this
- * test alone could only ever confirm a fixture against itself - which is exactly how a seats-less
- * `index()` reached HEAD while `SeatMap.seats` was declared required and this screen dereferenced it.
+ * Its counterpart on the server side is `AdminCatalogTest`, which asserts against a REAL request
+ * that this is in fact the shape PHP emits - this test alone could only ever confirm a fixture
+ * against itself.
  */
 function seatMapsWireResponse() {
 	return {
@@ -49,160 +46,280 @@ function seatMapsWireResponse() {
 			{
 				id: 1,
 				name: 'Main Hall',
-				spec: 'rows A-B, 2 per row, aisle after 1',
+				grid: { rows: 2, cols: 3 },
+				zones: [ { id: 31, seat_map_id: 1, name: 'VIP', palette_slot: 2, kind: 'percent', amount: 20 } ],
 				seats: [
-					{ id: 10, seat_map_id: 1, row_label: 'A', seat_label: 'A1', sort_row: 1, sort_col: 1, kind: 'seat' },
-					{ id: 11, seat_map_id: 1, row_label: 'A', seat_label: '', sort_row: 1, sort_col: 2, kind: 'aisle' },
-					{ id: 12, seat_map_id: 1, row_label: 'A', seat_label: 'A2', sort_row: 1, sort_col: 3, kind: 'seat' },
-					{ id: 13, seat_map_id: 1, row_label: 'B', seat_label: 'B1', sort_row: 2, sort_col: 1, kind: 'seat' },
-					{ id: 14, seat_map_id: 1, row_label: 'B', seat_label: '', sort_row: 2, sort_col: 2, kind: 'aisle' },
-					{ id: 15, seat_map_id: 1, row_label: 'B', seat_label: 'B2', sort_row: 2, sort_col: 3, kind: 'seat' },
+					{ id: 10, seat_map_id: 1, seat_label: 'A1', named: false, sort_row: 0, sort_col: 0, zone_id: 31 },
+					{ id: 12, seat_map_id: 1, seat_label: 'A2', named: false, sort_row: 0, sort_col: 2, zone_id: null },
+					{ id: 13, seat_map_id: 1, seat_label: 'B1', named: false, sort_row: 1, sort_col: 0, zone_id: null },
+					{ id: 15, seat_map_id: 1, seat_label: 'Box 1', named: true, sort_row: 1, sort_col: 2, zone_id: null },
 				],
 			},
 			{
 				id: 2,
 				name: 'Balcony',
-				spec: 'rows A-A, 2 per row',
+				grid: { rows: 1, cols: 2 },
+				zones: [],
 				seats: [
-					{ id: 20, seat_map_id: 2, row_label: 'A', seat_label: 'A1', sort_row: 1, sort_col: 1, kind: 'seat' },
-					{ id: 21, seat_map_id: 2, row_label: 'A', seat_label: 'A2', sort_row: 1, sort_col: 2, kind: 'seat' },
+					{ id: 20, seat_map_id: 2, seat_label: 'A1', named: false, sort_row: 0, sort_col: 0, zone_id: null },
+					{ id: 21, seat_map_id: 2, seat_label: 'A2', named: false, sort_row: 0, sort_col: 1, zone_id: null },
 				],
 			},
 		],
 	};
 }
 
-/**
- * Task 17 final-review finding (critical): `SeatMapsAdminController::index()` returned
- * `SeatMapRepository::all()`'s rows verbatim - id/name/spec, no `seats` - while `SeatMap` declared
- * `seats` required and `SeatMapsScreen` rendered `map.seats.length` in the catalog table. The
- * resulting `TypeError` unmounted the entire React tree (there was no error boundary), so the admin
- * saw wp-admin chrome and nothing else, and the whole seat-map feature was unreachable.
- *
- * These mount the screen against the real response shape - the regression is that the screen must
- * render at all, and that the grid it renders is the one the loaded map actually carries.
- */
-describe( 'SeatMapsScreen - against the real GET /admin/seat-maps payload', () => {
-	beforeEach( () => {
-		mockedApiFetch.mockReset();
-		mockedApiFetch.mockResolvedValue( seatMapsWireResponse() );
+/** Routes the two GETs the screen makes; individual tests override the write paths. */
+function stubReads(): void {
+	mockedApiFetch.mockImplementation( ( path ) => {
+		if ( '/admin/settings' === path ) {
+			return Promise.resolve( { currency: 'EUR' } );
+		}
+		if ( '/admin/seat-maps' === path ) {
+			return Promise.resolve( seatMapsWireResponse() );
+		}
+		return Promise.reject( new Error( `Unstubbed path: ${ String( path ) }` ) );
 	} );
+}
 
-	it( 'renders the catalog table with a seat count per map instead of crashing', async () => {
+beforeEach( () => {
+	resetSeatMapLocks();
+	window.location.hash = '';
+	mockedApiFetch.mockReset();
+	stubReads();
+} );
+
+describe( 'SeatMapsScreen - the catalog list', () => {
+	it( 'renders a seat and zone count per map', async () => {
 		renderWithClient( <SeatMapsScreen /> );
 
-		// Renders at all - the crash was `map.seats.length` on `undefined` during this first paint.
 		const mainHall = await screen.findByRole( 'button', { name: 'Main Hall' } );
 		const row = mainHall.closest( 'tr' );
 		expect( row ).not.toBeNull();
 
-		// 4 seats + 2 aisle cells: the count is over every grid cell the map carries, which is what
-		// `seats.length` means (aisles and blocked cells are stored too - `insertSeats()`' docblock).
-		expect( within( row as HTMLElement ).getByText( '6' ) ).toBeInTheDocument();
+		expect( within( row as HTMLElement ).getByText( '4' ) ).toBeInTheDocument();
+		expect( within( row as HTMLElement ).getByText( '1' ) ).toBeInTheDocument();
 		expect( within( row as HTMLElement ).getByText( 'Editable' ) ).toBeInTheDocument();
-
 		expect( screen.getByRole( 'button', { name: 'Balcony' } ) ).toBeInTheDocument();
-	} );
-
-	it( 'previews the selected map\'s grid, which is only possible because the LIST carries seats', async () => {
-		renderWithClient( <SeatMapsScreen /> );
-
-		// Nothing selected yet - the preview is empty.
-		await screen.findByRole( 'button', { name: 'Main Hall' } );
-		expect( screen.queryAllByTestId( 'seatmap-row' ) ).toHaveLength( 0 );
-
-		fireEvent.click( screen.getByRole( 'button', { name: 'Main Hall' } ) );
-
-		// `selected` is looked up in the SAME seats-less list the table was built from, so a naive
-		// one-line fix that only satisfied `seats.length` would still render an empty preview here.
-		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 2 ) );
-		expect( screen.getAllByTestId( 'seatmap-cell' ) ).toHaveLength( 6 );
-		expect( screen.getAllByTestId( 'seatmap-cell' ).filter( ( cell ) => 'aisle' === cell.getAttribute( 'data-kind' ) ) ).toHaveLength( 2 );
-
-		// And the editor is seeded from the same row.
-		expect( screen.getByLabelText( 'Spec' ) ).toHaveValue( 'rows A-B, 2 per row, aisle after 1' );
-	} );
-
-	it( 'previews a smaller map after switching selection', async () => {
-		renderWithClient( <SeatMapsScreen /> );
-
-		fireEvent.click( await screen.findByRole( 'button', { name: 'Main Hall' } ) );
-		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 2 ) );
-
-		fireEvent.click( screen.getByRole( 'button', { name: 'Balcony' } ) );
-		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 1 ) );
-		expect( screen.getAllByTestId( 'seatmap-cell' ) ).toHaveLength( 2 );
-	} );
-
-	/**
-	 * Second-order half of the same finding: a save's response DOES carry the re-parsed grid, but
-	 * `setSelectedId( saved.id )` re-derived the preview from the list, whose invalidation refetch
-	 * has not landed yet - so the headline feature went blank at the exact moment it mattered most.
-	 */
-	it( 'previews the newly parsed grid immediately after a save, before the list refetch lands', async () => {
-		let listResolutions = 0;
-		mockedApiFetch.mockImplementation( ( path, init ) => {
-			if ( 'POST' === init?.method || 'PUT' === init?.method ) {
-				return Promise.resolve( {
-					id: 1,
-					name: 'Main Hall',
-					spec: 'rows A-A, 2 per row',
-					seats: [
-						{ id: 30, seat_map_id: 1, row_label: 'A', seat_label: 'A1', sort_row: 1, sort_col: 1, kind: 'seat' },
-						{ id: 31, seat_map_id: 1, row_label: 'A', seat_label: 'A2', sort_row: 1, sort_col: 2, kind: 'seat' },
-					],
-				} );
-			}
-			listResolutions += 1;
-			// Every list read answers the OLD two-row grid, so a preview showing the new one-row grid
-			// can only have come from the save response itself.
-			return Promise.resolve( seatMapsWireResponse() );
-		} );
-
-		renderWithClient( <SeatMapsScreen /> );
-
-		fireEvent.click( await screen.findByRole( 'button', { name: 'Main Hall' } ) );
-		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 2 ) );
-
-		fireEvent.change( screen.getByLabelText( 'Spec' ), { target: { value: 'rows A-A, 2 per row' } } );
-		fireEvent.click( screen.getByRole( 'button', { name: 'Save seat map' } ) );
-
-		await waitFor( () => expect( screen.getAllByTestId( 'seatmap-row' ) ).toHaveLength( 1 ) );
-		expect( screen.getAllByTestId( 'seatmap-cell' ) ).toHaveLength( 2 );
-		expect( listResolutions ).toBeGreaterThan( 0 );
 	} );
 } );
 
-/**
- * Final-review finding: `<tr onClick>` with no `tabIndex`, `role` or `onKeyDown` was the ONLY way to
- * select a seat map, so a keyboard or screen-reader user could not reach the editor at all.
- */
-describe( 'SeatMapsScreen - keyboard-operable row selection', () => {
-	beforeEach( () => {
-		mockedApiFetch.mockReset();
-		mockedApiFetch.mockResolvedValue( seatMapsWireResponse() );
+describe( "SeatMapsScreen - the map's own page seeds the editor from the stored row", () => {
+	it( 'draws every seat as a labelled cell and the absent column as empty tiles', async () => {
+		renderWithClient( <SeatMapsScreen id="1" /> );
+
+		// The four seats by their stored labels, the override included.
+		expect( await screen.findByRole( 'button', { name: 'A1' } ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'A2' } ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'B1' } ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'Box 1' } ) ).toBeInTheDocument();
+
+		// The centre column is dark floor: two empty, still-paintable tiles.
+		expect( screen.getByRole( 'button', { name: 'Empty tile, row 1, column 2' } ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'Empty tile, row 2, column 2' } ) ).toBeInTheDocument();
+
+		// The zone wears its paint, and the resolved modifier shows (legend and zone panel both).
+		expect( screen.getByRole( 'button', { name: 'A1' } ) ).toHaveClass( 'rv-seat--zone-2' );
+		expect( screen.getAllByText( /\+20%/ ).length ).toBeGreaterThan( 0 );
 	} );
 
-	it( 'exposes each row as a focusable button named after the map', async () => {
-		renderWithClient( <SeatMapsScreen /> );
+	it( 'renames live: painting a seat into the gap renumbers its right-hand neighbour', async () => {
+		renderWithClient( <SeatMapsScreen id="1" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
 
+		fireEvent.click( screen.getByRole( 'button', { name: 'Seats' } ) );
+		fireEvent.pointerDown( screen.getByRole( 'button', { name: 'Empty tile, row 1, column 2' } ) );
+
+		// The new seat takes A2 and the old A2 becomes A3 before any save - live recompute is
+		// the settled behaviour, safe because an editable map has no claims watching.
+		expect( screen.getByRole( 'button', { name: 'A3' } ) ).toBeInTheDocument();
+		expect( screen.getByText( '5 seats.' ) ).toBeInTheDocument();
+	} );
+
+	it( 'the seat brush toggles on press but never unpaints on a drag sweep', async () => {
+		renderWithClient( <SeatMapsScreen id="1" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Seats' } ) );
+
+		// A press on an existing seat removes it...
+		fireEvent.pointerDown( screen.getByRole( 'button', { name: 'B1' } ) );
+		expect( screen.queryByRole( 'button', { name: 'B1' } ) ).not.toBeInTheDocument();
+		expect( screen.getByText( '3 seats.' ) ).toBeInTheDocument();
+
+		// ...but dragging across a seat leaves it painted (buttons: 1 marks a held primary button).
+		fireEvent.pointerEnter( screen.getByRole( 'button', { name: 'A1' } ), { buttons: 1 } );
+		expect( screen.getByRole( 'button', { name: 'A1' } ) ).toBeInTheDocument();
+		expect( screen.getByText( '3 seats.' ) ).toBeInTheDocument();
+	} );
+
+	it( 'the Select tool opens the seat inspector, and a typed name pins as an override', async () => {
+		renderWithClient( <SeatMapsScreen id="1" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
+
+		fireEvent.pointerDown( screen.getByRole( 'button', { name: 'A2' } ) );
+		expect( screen.getByText( 'Seat A2' ) ).toBeInTheDocument();
+
+		fireEvent.change( screen.getByLabelText( 'Seat name' ), { target: { value: 'Throne' } } );
+		expect( screen.getByRole( 'button', { name: 'Throne' } ) ).toBeInTheDocument();
+
+		// Clearing the field hands the seat back to the auto rule.
+		fireEvent.change( screen.getByLabelText( 'Seat name' ), { target: { value: '' } } );
+		expect( screen.getByRole( 'button', { name: 'A2' } ) ).toBeInTheDocument();
+	} );
+
+	it( 'saves the whole layout and re-seeds the editor from the answer', async () => {
+		const saved = {
+			...seatMapsWireResponse().seat_maps[ 0 ],
+			name: 'Main Hall renamed',
+		};
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( '/admin/settings' === path ) {
+				return Promise.resolve( { currency: 'EUR' } );
+			}
+			if ( '/admin/seat-maps' === path && undefined === init ) {
+				return Promise.resolve( seatMapsWireResponse() );
+			}
+			if ( '/admin/seat-maps/1' === path && 'PUT' === init?.method ) {
+				return Promise.resolve( saved );
+			}
+			return Promise.resolve( seatMapsWireResponse() );
+		} );
+
+		renderWithClient( <SeatMapsScreen id="1" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Save seat map' } ) );
+
+		// The editor re-seeds from the answer - the name FIELD carries the server's word (the
+		// heading keeps the list row's name until the invalidation refetch lands, as everywhere).
+		await waitFor( () => expect( screen.getByLabelText( 'Name' ) ).toHaveValue( 'Main Hall renamed' ) );
+
+		const put = mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'PUT' === ( init as RequestInit | undefined )?.method );
+		expect( put ).toBeDefined();
+		const body = JSON.parse( String( ( put?.[ 1 ] as RequestInit ).body ) );
+		expect( body.grid ).toEqual( { rows: 2, cols: 3 } );
+		expect( body.zones ).toEqual( [ { name: 'VIP', palette_slot: 2, kind: 'percent', amount: 20 } ] );
+		expect( body.seats ).toEqual( [
+			{ row: 0, col: 0, zone: 0 },
+			{ row: 0, col: 2 },
+			{ row: 1, col: 0 },
+			{ row: 1, col: 2, name: 'Box 1' },
+		] );
+	} );
+
+	it( 'a 400 surfaces the layout sentence on the page', async () => {
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( '/admin/settings' === path ) {
+				return Promise.resolve( { currency: 'EUR' } );
+			}
+			if ( undefined !== init?.method ) {
+				return Promise.reject( new ApiError( 'reservant_invalid', 'invalid_request', 400, 'Seat names must be unique - "Box 1" appears twice.' ) );
+			}
+			return Promise.resolve( seatMapsWireResponse() );
+		} );
+
+		renderWithClient( <SeatMapsScreen id="1" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Save seat map' } ) );
+
+		expect( await screen.findByText( 'Seat names must be unique - "Box 1" appears twice.' ) ).toBeInTheDocument();
+	} );
+
+	it( 'a 409 referenced save locks the map on the page, and the list wears the lock', async () => {
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( '/admin/settings' === path ) {
+				return Promise.resolve( { currency: 'EUR' } );
+			}
+			if ( undefined !== init?.method ) {
+				return Promise.reject( new ApiError( 'reservant_conflict', 'referenced', 409, 'This seat map is in use.' ) );
+			}
+			return Promise.resolve( seatMapsWireResponse() );
+		} );
+
+		const { unmount } = renderWithClient( <SeatMapsScreen id="1" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Save seat map' } ) );
+
+		expect( await screen.findByText( 'Locked (in use)' ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'Save seat map' } ) ).toBeDisabled();
+		// Locked renders the room read-only: the seats are spans now, not buttons.
+		expect( screen.queryByRole( 'button', { name: 'A1' } ) ).not.toBeInTheDocument();
+		expect( screen.getByText( 'A1' ) ).toBeInTheDocument();
+
+		unmount();
+		renderWithClient( <SeatMapsScreen /> );
 		const mainHall = await screen.findByRole( 'button', { name: 'Main Hall' } );
-		mainHall.focus();
-		expect( mainHall ).toHaveFocus();
+		expect( within( mainHall.closest( 'tr' ) as HTMLElement ).getByText( 'Locked (in use)' ) ).toBeInTheDocument();
+	} );
+} );
+
+describe( 'SeatMapsScreen - a new map', () => {
+	it( 'opens blank with the seat brush armed, fills from the seed helper, and posts the layout', async () => {
+		mockedApiFetch.mockImplementation( ( path, init ) => {
+			if ( '/admin/settings' === path ) {
+				return Promise.resolve( { currency: 'EUR' } );
+			}
+			if ( '/admin/seat-maps' === path && 'POST' === init?.method ) {
+				return Promise.resolve( {
+					id: 9,
+					name: 'Studio',
+					grid: { rows: 2, cols: 3 },
+					zones: [],
+					seats: [],
+				} );
+			}
+			return Promise.resolve( seatMapsWireResponse() );
+		} );
+
+		renderWithClient( <SeatMapsScreen id="new" /> );
+
+		await screen.findByRole( 'heading', { name: 'New seat map', level: 2 } );
+		fireEvent.change( screen.getByLabelText( 'Name' ), { target: { value: 'Studio' } } );
+		fireEvent.change( screen.getByLabelText( 'Rows to fill' ), { target: { value: '2' } } );
+		fireEvent.change( screen.getByLabelText( 'Seats per row' ), { target: { value: '2' } } );
+		fireEvent.change( screen.getByLabelText( 'Gaps after seats' ), { target: { value: '1' } } );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Fill rows' } ) );
+
+		// 2 rows x 2 seats around a gap column: A1 _ A2 / B1 _ B2.
+		expect( screen.getByText( '4 seats.' ) ).toBeInTheDocument();
+		expect( screen.getByRole( 'button', { name: 'B2' } ) ).toBeInTheDocument();
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Save seat map' } ) );
+		await waitFor( () => expect( window.location.hash ).toBe( '#/9' ) );
+
+		const post = mockedApiFetch.mock.calls.find( ( [ , init ] ) => 'POST' === ( init as RequestInit | undefined )?.method );
+		const body = JSON.parse( String( ( post?.[ 1 ] as RequestInit ).body ) );
+		expect( body.name ).toBe( 'Studio' );
+		expect( body.grid ).toEqual( { rows: 2, cols: 3 } );
+		expect( body.seats ).toEqual( [
+			{ row: 0, col: 0 },
+			{ row: 0, col: 2 },
+			{ row: 1, col: 0 },
+			{ row: 1, col: 2 },
+		] );
 	} );
 
-	it( 'selects the map via its focusable button, marking it aria-current', async () => {
-		renderWithClient( <SeatMapsScreen /> );
+	it( 'refuses to save an empty room', async () => {
+		renderWithClient( <SeatMapsScreen id="new" /> );
+		await screen.findByRole( 'heading', { name: 'New seat map', level: 2 } );
+		fireEvent.change( screen.getByLabelText( 'Name' ), { target: { value: 'Studio' } } );
+		expect( screen.getByRole( 'button', { name: 'Save seat map' } ) ).toBeDisabled();
+	} );
+} );
 
-		const balcony = await screen.findByRole( 'button', { name: 'Balcony' } );
-		balcony.focus();
-		// Enter/Space activation on a real <button> is the browser's own behaviour - it dispatches a
-		// click, which jsdom does not synthesize from a bare keyDown. Asserting that would test the
-		// browser, not this codebase, so `click` stands in for "the focused control gets activated",
-		// same as the previous test already proves the row IS that focusable, accessibly-named control.
-		fireEvent.click( balcony );
+describe( 'SeatMapsScreen - zones editing', () => {
+	it( 'adds a zone, paints it, and deleting the zone returns its seats to base', async () => {
+		renderWithClient( <SeatMapsScreen id="2" /> );
+		await screen.findByRole( 'button', { name: 'A1' } );
 
-		await waitFor( () => expect( screen.getByLabelText( 'Spec' ) ).toHaveValue( 'rows A-A, 2 per row' ) );
-		expect( screen.getByRole( 'button', { name: 'Balcony' } ) ).toHaveAttribute( 'aria-current', 'true' );
+		fireEvent.click( screen.getByRole( 'button', { name: 'Add zone' } ) );
+		expect( screen.getByLabelText( 'Zone name' ) ).toHaveValue( 'Zone 1' );
+
+		// The new zone becomes a painting tool; painting a seat wears its slot class.
+		fireEvent.click( screen.getByRole( 'button', { name: 'Zone 1' } ) );
+		fireEvent.pointerDown( screen.getByRole( 'button', { name: 'A1' } ) );
+		expect( screen.getByRole( 'button', { name: 'A1' } ) ).toHaveClass( 'rv-seat--zone-0' );
+
+		fireEvent.click( screen.getByRole( 'button', { name: 'Delete zone' } ) );
+		expect( screen.getByRole( 'button', { name: 'A1' } ) ).not.toHaveClass( 'rv-seat--zone-0' );
 	} );
 } );

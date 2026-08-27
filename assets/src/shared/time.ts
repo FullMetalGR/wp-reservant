@@ -118,8 +118,8 @@ function formatUtc( instantMs: number ): string {
 /**
  * Converts a site-local `yyyy-MM-dd` date plus an `HH:MM`(`:SS`) time - exactly what a native
  * `<input type="date">`/`<input type="time">` pair hands back - to the `Y-m-d H:i:s` UTC string
- * every `*_utc` field on the wire expects: the exact inverse of `utcToSite`, for `EventsScreen`'s
- * (Task 16) add-occurrence form.
+ * every `*_utc` field on the wire expects: the exact inverse of `utcToSite`, for the occurrence
+ * occurrence forms' wire builder (`admin/screens/events/wire.ts`).
  *
  * A two-pass fixed-point estimate, the standard technique for this conversion (the one every
  * `Intl`-only timezone library uses in the absence of a platform "local time in named zone -> UTC"

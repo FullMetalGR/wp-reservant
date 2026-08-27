@@ -8,7 +8,7 @@ use Reservant\Domain\Enum\PaymentMode;
 use Reservant\Domain\Money\Currency;
 
 /**
- * The WooCommerce half of the payment seam (AGENTS.md section 6). Every WooCommerce symbol this
+ * The WooCommerce half of the payment seam. Every WooCommerce symbol this
  * plugin touches lives in this namespace and nowhere else; `Application\Payment\Providers` is the
  * only thing that names this class, and only after `class_exists( 'WooCommerce' )`.
  *
@@ -25,7 +25,7 @@ use Reservant\Domain\Money\Currency;
  */
 final class WooPaymentProvider implements PaymentProvider {
 
-	/** Meta key carrying the booking uuid on the order (AGENTS.md section 6). */
+	/** Meta key carrying the booking uuid on the order. */
 	public const ORDER_UUID_META = '_reservant_booking_uuid';
 
 	/** Meta key marking a product as one of ours, so a resync never adopts a shop's own product. */
@@ -124,7 +124,7 @@ final class WooPaymentProvider implements PaymentProvider {
 	 * The non-approval flow's door: `CartBridge`'s front-channel entry link, but only for a booking
 	 * that link would actually admit.
 	 *
-	 * The condition is `CartBridge::boardable()` itself rather than a second reading of section 6's
+	 * The condition is `CartBridge::boardable()` itself rather than a second reading of the
 	 * "belongs in a cart" rule - one rule, two readers, so a link can never be offered for a booking
 	 * the cart then refuses as `not_boardable`. No order exists at this point and none should: on
 	 * this flow the order is what checkout produces, and `OrderObserver` is what turns paying it
@@ -143,8 +143,8 @@ final class WooPaymentProvider implements PaymentProvider {
 	public function flagOrder( int $orderId, string $note ): void {
 		$order = wc_get_order( $orderId );
 		if ( $order instanceof \WC_Order ) {
-			// `0` = not a customer note. The owner decides what, if anything, to refund
-			// (AGENTS.md section 6); telling the customer their money is on its way would be a
+			// `0` = not a customer note. The owner decides what, if anything, to refund;
+			// telling the customer their money is on its way would be a
 			// promise this plugin has no authority to make.
 			$order->add_order_note( $note, 0 );
 		}

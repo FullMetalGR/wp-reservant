@@ -6,7 +6,7 @@ namespace Reservant\Rest;
 /**
  * What a caller may see of a booking - the one place that decides it.
  *
- * AGENTS.md states one rule ("contact details require `reservant_manage_bookings`"), and it was
+ * There is one rule ("contact details require `reservant_manage_bookings`"), and it was
  * implemented twice with opposite defaults. `PresentsBookings` forwarded the whole row and then
  * `unset()` two columns; `CalendarAdminController::group()` copied permitted columns and forwarded
  * nothing else. A blacklist and a whitelist do not disagree about the columns they name - they
@@ -20,7 +20,7 @@ namespace Reservant\Rest;
  * answer here too, so the two surfaces cannot drift on who counts as authorised either.
  *
  * The stripped columns are not merely PII: `id` is the surrogate key and `manage_token_hash` is the
- * stored half of the guest credential (AGENTS.md section 5). Neither has ever reached the wire and
+ * stored half of the guest credential. Neither has ever reached the wire and
  * neither is named below, which is now the whole mechanism rather than an `unset()` that has to be
  * remembered.
  */
@@ -61,10 +61,13 @@ final class BookingPayload {
 	 * Item columns.
 	 *
 	 * `booking_id` is absent for the reason the old presenter gave: it is the container's id under
-	 * another name, and stripping one while keeping the other is theatre. `service_name` and
-	 * `resource_name` are present only on the joined list/detail queries
-	 * (`BookingRepository::itemsWithNames()`), so they are emitted when the row carries them and
-	 * skipped when it does not - which is exactly what the two client types already declare.
+	 * another name, and stripping one while keeping the other is theatre. `service_name`,
+	 * `resource_name`, `seat_label` and `zone_name` are present only on the joined list/detail
+	 * reads (`Infrastructure\Db\SeatNames`), so they are emitted when the row carries
+	 * them and skipped when it does not - which is exactly what the two client types already
+	 * declare. The seat's name rides every surface because a raw `seat_claim` id means nothing
+	 * to anyone; the zone name is on the public seats endpoint's legend already, so carrying it
+	 * here hides nothing.
 	 */
 	private const ITEM = array(
 		'id',
@@ -81,6 +84,8 @@ final class BookingPayload {
 		'processing_ends_utc',
 		'seats',
 		'seat_claim',
+		'seat_label',
+		'zone_name',
 		'price_minor',
 	);
 

@@ -203,3 +203,118 @@ test( 'a visitor books a two-segment chain and cancels it through the manage lin
 	await expect( page.getByRole( 'button', { name: 'Cancel booking' } ) ).toHaveCount( 0 );
 	await expect( page.getByRole( 'button', { name: 'Pick a new time' } ) ).toHaveCount( 0 );
 } );
+
+/**
+ * The seat picker's end-to-end proof, on the fixture's seat-mapped GridShow: a visitor PICKS
+ * seats by name instead of stating a count, and the claims are real - a second visitor finds
+ * the sold seats struck out of the same grid.
+ *
+ * Every run files its OWN occurrence for GridShow (over WP-CLI `eval`, `OccurrenceRepository`
+ * directly - the same container the fixture seeds through), because seats deplete: the
+ * fixture's shared `grid_occ` would run out of A-row after a few local iterations and the
+ * assertion "A1 is free, then taken" would rot. The fresh occurrence starts fully free by
+ * construction, so the labels this spec clicks are deterministic. The occurrence is re-found
+ * after the booking by its own rendered when-text, never by position - leftover occurrences from
+ * earlier local runs may surround it.
+ *
+ * Selectors, read off the components: `SeatPicker.tsx` for the grid (`.reservant-seat-grid`,
+ * seat buttons carrying their labels, `--taken` rendered as a DISABLED button), the priced
+ * legend and the running summary; `BookingFlow.tsx` for the mapped-event when step - NO
+ * "Number of places" input (that is open seating's control), the occurrences list staying on
+ * screen beside the revealed grid, and the grid's own Continue gating on a pick.
+ */
+test( 'a visitor picks two seats on the grid, and a second visitor finds them taken', async ( { page, browser, baseURL } ) => {
+	const unique = Date.now();
+	const customerName = `Seat Picker E2E ${ unique }`;
+	const customerEmail = `seatpick-e2e-${ unique }@example.com`;
+
+	// The fresh occurrence: 7 days out - the widget only ever asks for the date strip's fourteen
+	// days from the site's today (`availabilityWindow`), so an occurrence must sit inside THAT
+	// window to be offered at all; the engine's 60-day horizon is not the binding constraint
+	// here. Day seven is far from both edges whatever timezone the site keeps. The minute is
+	// per-run unique so two quick local iterations cannot collide on the exact instant.
+	const start = new Date( Date.now() + 7 * 86400 * 1000 );
+	start.setUTCSeconds( 0, 0 );
+	start.setUTCMinutes( Number( String( unique ).slice( -2 ) ) % 60 );
+	const startUtc = start.toISOString().slice( 0, 19 ).replace( 'T', ' ' );
+	const endUtc = new Date( start.getTime() + 2 * 3600 * 1000 ).toISOString().slice( 0, 19 ).replace( 'T', ' ' );
+	const occurrenceId = wpCli( [
+		'eval',
+		`$ids = get_option( 'reservant_fixture_ids' );` +
+			`$repo = new \\Reservant\\Infrastructure\\Db\\OccurrenceRepository( $GLOBALS['wpdb'] );` +
+			`echo $repo->insert( array( 'service_id' => (int) $ids['grid_show'], 'start_utc' => '${ startUtc }', 'end_utc' => '${ endUtc }', 'capacity' => 8 ) );`,
+	] ).trim();
+	expect( Number( occurrenceId ) ).toBeGreaterThan( 0 );
+
+	// --- Visitor one books A1 and A2 by name ------------------------------------------------
+	await page.goto( `/?p=${ postId }` );
+	const flow = page.locator( '.reservant-flow' );
+	await expect( flow ).toBeVisible();
+	await page
+		.locator( '.reservant-service-picker__choice' )
+		.filter( { has: page.locator( '.reservant-service-picker__name', { hasText: /^GridShow$/ } ) } )
+		.click();
+	await page.getByRole( 'button', { name: 'Continue' } ).click();
+
+	// A mapped event has NO places count - the grid is the count. The occurrence is found by its
+	// fully-free "8 places left" (only a fresh one qualifies) and its when-text is captured to
+	// re-find the same occurrence later among any leftovers.
+	await expect( flow ).toHaveAttribute( 'data-step', 'when' );
+	await expect( page.getByLabel( 'Number of places' ) ).toHaveCount( 0 );
+	const occurrence = page
+		.locator( '.reservant-occurrence-picker__choice' )
+		.filter( { hasText: '8 places left' } )
+		.first();
+	await expect( occurrence ).toBeVisible();
+	const occurrenceWhen = ( await occurrence.locator( '.reservant-occurrence-picker__when' ).innerText() ).trim();
+	await occurrence.click();
+
+	// The revealed grid: eight free seats; Continue stays barred until a pick exists, and the
+	// running summary prices the picks (GridShow's base is 10.00 each).
+	const seatGrid = page.locator( '.reservant-seat-grid' );
+	await expect( seatGrid ).toBeVisible();
+	const seatsContinue = page.getByRole( 'button', { name: 'Continue' } );
+	await expect( seatsContinue ).toBeDisabled();
+	await seatGrid.getByRole( 'button', { name: 'A1', exact: true } ).click();
+	await seatGrid.getByRole( 'button', { name: 'A2', exact: true } ).click();
+	await expect( page.locator( '.reservant-seat-picker__summary' ) ).toContainText( '2 seats' );
+	await seatsContinue.click();
+
+	await expect( flow ).toHaveAttribute( 'data-step', 'details' );
+	await page.getByLabel( 'Name', { exact: true } ).fill( customerName );
+	await page.getByLabel( 'Email', { exact: true } ).fill( customerEmail );
+	await page.getByRole( 'button', { name: 'Continue' } ).click();
+
+	// Review names the seats - the server's own resolution riding the hold answer - and the
+	// engine-priced total for two base seats.
+	await expect( flow ).toHaveAttribute( 'data-step', 'review' );
+	await expect( page.getByText( 'Seat A1' ) ).toBeVisible();
+	await expect( page.getByText( 'Seat A2' ) ).toBeVisible();
+	await expect( page.locator( '.reservant-review__total' ) ).toContainText( /20\.00|2,000/ );
+	await page.getByRole( 'button', { name: 'Confirm booking' } ).click();
+	await expect( page.getByText( 'Your booking is confirmed.' ) ).toBeVisible();
+
+	// --- Visitor two finds the sold seats struck out of the same grid -----------------------
+	const second = await browser.newContext();
+	const revisit = await second.newPage();
+	await revisit.goto( `${ baseURL }/?p=${ postId }` );
+	await revisit
+		.locator( '.reservant-service-picker__choice' )
+		.filter( { has: revisit.locator( '.reservant-service-picker__name', { hasText: /^GridShow$/ } ) } )
+		.click();
+	await revisit.getByRole( 'button', { name: 'Continue' } ).click();
+
+	const soldOccurrence = revisit
+		.locator( '.reservant-occurrence-picker__choice' )
+		.filter( { hasText: occurrenceWhen } )
+		.first();
+	await expect( soldOccurrence ).toContainText( '6 places left' );
+	await soldOccurrence.click();
+
+	const revisitGrid = revisit.locator( '.reservant-seat-grid' );
+	await expect( revisitGrid.getByRole( 'button', { name: 'A1', exact: true } ) ).toBeDisabled();
+	await expect( revisitGrid.getByRole( 'button', { name: 'A2', exact: true } ) ).toBeDisabled();
+	await expect( revisitGrid.getByRole( 'button', { name: 'A3', exact: true } ) ).toBeEnabled();
+
+	await second.close();
+} );

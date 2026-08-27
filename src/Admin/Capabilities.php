@@ -4,7 +4,7 @@ declare( strict_types=1 );
 namespace Reservant\Admin;
 
 /**
- * Custom capabilities and the `reservant_staff` role (AGENTS.md section 7).
+ * Custom capabilities and the `reservant_staff` role.
  *
  * Every Reservant capability check goes through one of these four caps - never `manage_options`.
  * `sync()` is idempotent and safe to call on every version bump: it (re)grants the full set to

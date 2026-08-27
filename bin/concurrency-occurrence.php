@@ -7,8 +7,8 @@ declare( strict_types=1 );
  *
  * `OccurrencesAdminController::update()` re-checks its two guard rails (`referenced` and
  * `capacity`) as the first statement inside its transaction, but those guards are ordinary
- * non-locking SELECTs. Without the occurrence mutex (AGENTS.md section 2.2 - "event items use the
- * occurrence row itself as the mutex") the recheck buys nothing at all: a hold that commits between
+ * non-locking SELECTs. Without the occurrence mutex (event items use the occurrence row itself as
+ * the mutex) the recheck buys nothing at all: a hold that commits between
  * the guard read and the UPDATE is invisible to the guard and unimpeded by it, and the occurrence
  * lands with more seats sold than it has.
  *

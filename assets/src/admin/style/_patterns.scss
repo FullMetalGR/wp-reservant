@@ -1,0 +1,1829 @@
+// =============================================================================
+// The shared pattern library.
+//
+// Every screen and every component in the admin is built from these classes. A
+// screen that needs CSS of its own has usually found a pattern that belongs
+// here instead - add it here, name it for the job it does, and let the next
+// screen have it too.
+//
+// Inside the app-root wrapper below, selectors stay one class deep on purpose:
+// a flat cascade is what lets a component override a pattern with a single
+// modifier rather than a specificity fight. The wrapper adds exactly one class
+// to all of them equally, so their rank RELATIVE TO EACH OTHER is unchanged.
+// =============================================================================
+
+@use 'settings' as s;
+
+// Every pattern is nested one level under the app root.
+//
+// This is not cosmetic. wp-admin styles bare ELEMENTS - `input[type="text"]`, `select`, `table`,
+// `th`, `a:focus` - and an attribute selector like `input[type="text"]` (0-1-1) outranks a plain
+// class like `.rv-control` (0-1-0). Unnested, our own controls lose to WordPress on background,
+// border and colour, which is invisible while the theme is light and white happens to match the
+// surface, and obvious the moment it is dark.
+//
+// One extra class puts every pattern at 0-2-0, ahead of anything wp-admin declares on an element,
+// with no `!important` anywhere in the file.
+.reservant-admin {
+
+
+	// -----------------------------------------------------------------------------
+	// Shell
+	// -----------------------------------------------------------------------------
+	// A DEFINITE height, not a minimum. The calendar sizes its grid against this chain and scrolls the
+	// grid rather than the document; with `min-height` every ancestor stays auto-height, `height: 100%`
+	// on the grid resolves against nothing, and the whole 24-hour day renders at full length with the
+	// page scrolling instead - which is also why `scrollToTime` would appear to do nothing.
+	//
+	// The admin bar is subtracted, because it is the only WordPress chrome these pages keep.
+	.rv-app {
+		display: flex;
+		height: calc(100vh - #{s.$admin-bar-height});
+		background: var(--rv-surface);
+	}
+
+	// wp-admin's toolbar grows below its own breakpoint.
+	@media screen and (max-width: s.$admin-bar-breakpoint) {
+		.rv-app {
+			height: calc(100vh - #{s.$admin-bar-height-wide});
+		}
+	}
+
+	.rv-rail {
+		flex: none;
+		width: var(--rv-rail-width);
+		display: flex;
+		flex-direction: column;
+		gap: s.space(1);
+		padding: s.space(5) s.space(4);
+		background: var(--rv-rail);
+		color: var(--rv-rail-text);
+	}
+
+	.rv-rail__brand {
+		display: flex;
+		align-items: center;
+		gap: s.space(4);
+		padding: s.space(1) s.space(4) s.space(6);
+		color: #fff;
+		font-size: s.text(md);
+		font-weight: s.weight(semi);
+		letter-spacing: -.01em;
+	}
+
+	.rv-rail__mark {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		border-radius: s.radius(sm);
+		background: var(--rv-accent);
+		color: var(--rv-text-on-accent);
+		font-size: s.text(sm);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-rail__group {
+		padding: s.space(5) s.space(4) s.space(3);
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+		letter-spacing: s.$tracking-caps;
+		text-transform: uppercase;
+	}
+
+	.rv-rail__item {
+		display: flex;
+		align-items: center;
+		gap: s.space(4);
+		width: 100%;
+		padding: s.space(3) s.space(4);
+		border: 0;
+		border-radius: s.radius(sm);
+		background: none;
+		color: inherit;
+		font-size: s.text(base);
+		text-align: left;
+		// The item is an anchor, and wp-admin underlines bare `a:hover`; a navigation rail
+		// speaks through its hover fill, not through link dressing.
+		text-decoration: none;
+		cursor: pointer;
+		transition: background var(--rv-motion), color var(--rv-motion);
+
+		svg {
+			flex: none;
+			width: 15px;
+			height: 15px;
+			opacity: .75;
+		}
+
+		&:hover {
+			background: var(--rv-rail-hover);
+			color: #d6e5e6;
+		}
+
+		&[aria-current='page'] {
+			background: var(--rv-rail-active);
+			color: var(--rv-rail-text-on);
+
+			svg {
+				opacity: 1;
+				color: var(--rv-accent);
+			}
+		}
+	}
+
+	// The one count in the rail. Amber, because the only number worth interrupting
+	// somebody for is work waiting on their decision.
+	.rv-rail__count {
+		margin-left: auto;
+		min-width: 18px;
+		padding: 0 s.space(3);
+		border-radius: s.radius(pill);
+		background: var(--rv-attention);
+		color: #1b1206;
+		font-size: s.text(xs);
+		font-weight: s.weight(semi);
+		line-height: 16px;
+		text-align: center;
+	}
+
+	.rv-rail__foot {
+		margin-top: auto;
+		padding-top: s.space(5);
+		border-top: 1px solid var(--rv-rail-line);
+
+		// The theme control's label is a RAIL GROUP heading, not a form field label, and has to
+		// be set like the two above it. It borrows `.rv-field__label` for the markup, so when
+		// that went sentence case for forms this one came with it and left the rail reading
+		// TODAY, SET UP, then Appearance.
+		.rv-field__label {
+			display: block;
+			padding: 0 s.space(4) s.space(3);
+			color: var(--rv-text-faint);
+			font-size: s.text(xs);
+			font-weight: s.weight(normal);
+			letter-spacing: s.$tracking-caps;
+			text-transform: uppercase;
+		}
+
+		// The rail is dark in both themes, so a control sitting in it takes the rail's colours rather
+		// than the page's - otherwise a white field floats in a dark column and reads as a mistake.
+		.rv-control {
+			border-color: var(--rv-rail-line);
+			background: var(--rv-rail-hover);
+			color: var(--rv-rail-text-on);
+		}
+
+		.rv-field__label {
+			color: var(--rv-text-faint);
+		}
+	}
+
+	// The canvas, not a surface. Every panel, table and toolbar on a screen is a card drawn ON
+	// this, so it has to be the one ground they can all sit above. Painting `--rv-surface` here
+	// made the whole content column the same white as the cards, and a card the colour of its
+	// background is not a card: borders alone were carrying the entire structure of the app.
+	.rv-main {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		background: var(--rv-bg);
+	}
+
+	// Solid, because it is the screen's masthead rather than one of the cards below it: it spans
+	// the full width, owns the title, and its bottom rule is the line the canvas starts under.
+	.rv-topbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(5);
+		padding: s.space(5) s.space(7);
+		border-bottom: 1px solid var(--rv-line);
+		background: var(--rv-surface);
+	}
+
+	// The colour is set rather than inherited: wp-admin puts a near-black on bare headings, and an
+	// inherited value loses to any rule that names one, however specific the ancestor.
+	.rv-topbar__title {
+		margin: 0;
+		color: var(--rv-text);
+		font-size: s.text(xl);
+		font-weight: s.weight(semi);
+		letter-spacing: -.02em;
+	}
+
+	.rv-topbar__tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(4);
+		margin-left: auto;
+	}
+
+	.rv-screen {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		padding: s.space(7);
+	}
+
+	// The calendar manages its own scrolling, so it opts out of the padded screen.
+	.rv-screen--flush {
+		padding: 0;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+
+	// -----------------------------------------------------------------------------
+	// Buttons
+	// -----------------------------------------------------------------------------
+	.rv-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: s.space(3);
+		height: s.$control-height;
+		padding: 0 s.space(5);
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface);
+		color: var(--rv-text);
+		font-size: s.text(sm);
+		white-space: nowrap;
+		cursor: pointer;
+		transition: background var(--rv-motion), border-color var(--rv-motion);
+
+		&:hover:not(:disabled) {
+			background: var(--rv-surface-sunk);
+		}
+
+		&:disabled {
+			opacity: .5;
+			cursor: not-allowed;
+		}
+	}
+
+	.rv-btn--primary {
+		border-color: var(--rv-accent);
+		background: var(--rv-accent);
+		color: var(--rv-text-on-accent);
+		font-weight: s.weight(medium);
+
+		&:hover:not(:disabled) {
+			border-color: var(--rv-accent-hover);
+			background: var(--rv-accent-hover);
+		}
+	}
+
+	.rv-btn--danger {
+		border-color: var(--rv-danger);
+		background: var(--rv-danger);
+		color: #fff;
+		font-weight: s.weight(medium);
+
+		&:hover:not(:disabled) {
+			border-color: var(--rv-danger-hover);
+			background: var(--rv-danger-hover);
+		}
+	}
+
+	// Reads as a link, sized and aligned as a button so it sits in a row of them.
+	.rv-btn--quiet {
+		border-color: transparent;
+		background: none;
+		color: var(--rv-text-dim);
+
+		&:hover:not(:disabled) {
+			background: var(--rv-surface-sunk);
+			color: var(--rv-text);
+		}
+	}
+
+	// Drops the button chrome so the control can sit inside a sentence or a table cell and read as
+	// what it is: a link that happens to run script rather than navigate.
+	.rv-btn--link {
+		height: auto;
+		padding: 0;
+		border-color: transparent;
+		background: none;
+		color: var(--rv-accent);
+		font-size: inherit;
+		text-align: left;
+		white-space: normal;
+
+		&:hover:not(:disabled) {
+			background: none;
+			text-decoration: underline;
+		}
+	}
+
+	.rv-btn--sm {
+		height: 24px;
+		padding: 0 s.space(4);
+		font-size: s.text(xs);
+	}
+
+	.rv-btn--icon {
+		width: s.$control-height;
+		padding: 0;
+	}
+
+	// -----------------------------------------------------------------------------
+	// Segmented control and steppers
+	// -----------------------------------------------------------------------------
+	.rv-seg {
+		display: inline-flex;
+		// A stack stretches its children across the column, and a three-option strip stretched
+		// to the window reads as an empty toolbar. Sized to its options wherever it lands.
+		width: max-content;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		overflow: hidden;
+	}
+
+	.rv-seg__option {
+		height: calc(#{s.$control-height} - 2px);
+		padding: 0 s.space(5);
+		border: 0;
+		background: var(--rv-surface);
+		color: var(--rv-text-dim);
+		font-size: s.text(sm);
+		cursor: pointer;
+
+		& + & {
+			border-left: 1px solid var(--rv-line-strong);
+		}
+
+		&:hover {
+			background: var(--rv-surface-sunk);
+		}
+
+		&[aria-pressed='true'] {
+			background: var(--rv-accent-soft);
+			color: var(--rv-accent);
+			font-weight: s.weight(medium);
+		}
+	}
+
+	// -----------------------------------------------------------------------------
+	// Fields
+	//
+	// One shape for every input the admin has. A label, a control, and an optional
+	// line of help or error underneath.
+	// -----------------------------------------------------------------------------
+	.rv-field {
+		display: flex;
+		flex-direction: column;
+		gap: s.space(3);
+		min-width: 0;
+	}
+
+	// A field stacked down a settings form does not get wider just because the window is. A currency
+	// code stretched across 1400px is a long mouse journey to a three-character answer, and a row of
+	// them is impossible to scan. Fields laid out in a grid or a row size to their cell instead, so
+	// this is scoped to direct children of a stack.
+	.rv-stack > .rv-field,
+	.rv-stack > .rv-check {
+		max-width: 480px;
+	}
+
+	// Sentence case. Uppercase belongs to column heads and to the rail's group titles, where the
+	// label is a heading over many values; a field label sits directly above ONE control the
+	// operator is about to type into, and setting a whole form in capitals makes every field
+	// shout at the same volume with nothing left to emphasise what matters.
+	.rv-field__label {
+		color: var(--rv-text);
+		font-size: s.text(sm);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-field__help {
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+	}
+
+	.rv-field__error {
+		color: var(--rv-danger);
+		font-size: s.text(sm);
+	}
+
+	.rv-control {
+		width: 100%;
+		height: var(--rv-field-height);
+		// Said again as the minimum: wp-admin's forms.css puts `min-height: 40px` on bare text
+		// inputs and selects, and a height cannot overrule a floor - without this, inputs sit
+		// at 40px beside the 32px picker buttons WordPress leaves alone.
+		min-height: var(--rv-field-height);
+		padding: 0 s.space(4);
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface);
+		color: var(--rv-text);
+		font-size: s.text(base);
+		transition: border-color var(--rv-motion), box-shadow var(--rv-motion);
+
+		&::placeholder {
+			color: var(--rv-text-faint);
+		}
+
+		&:hover:not(:disabled) {
+			border-color: var(--rv-text-faint);
+		}
+
+		&:focus {
+			border-color: var(--rv-accent);
+			outline: none;
+			box-shadow: 0 0 0 2px var(--rv-accent-soft);
+		}
+
+		&:disabled {
+			background: var(--rv-surface-sunk);
+			color: var(--rv-text-faint);
+			cursor: not-allowed;
+		}
+	}
+
+	.rv-control--invalid {
+		border-color: var(--rv-danger);
+
+		&:focus {
+			border-color: var(--rv-danger);
+			box-shadow: 0 0 0 2px var(--rv-danger-soft);
+		}
+	}
+
+	.rv-control--area {
+		height: auto;
+		min-height: 76px;
+		padding: s.space(4);
+		line-height: s.leading(base);
+		resize: vertical;
+	}
+
+	.rv-control--time {
+		font-family: #{s.$font-mono};
+		font-variant-numeric: tabular-nums;
+	}
+
+	// The native arrow is the one piece of platform chrome worth keeping: it is the
+	// affordance people already know a select by.
+	.rv-control--select {
+		padding-right: s.space(7);
+		appearance: auto;
+	}
+
+	.rv-check {
+		display: flex;
+		align-items: flex-start;
+		gap: s.space(4);
+
+		input {
+			flex: none;
+			width: 15px;
+			height: 15px;
+			margin: 2px 0 0;
+			accent-color: var(--rv-accent);
+			cursor: pointer;
+		}
+	}
+
+	.rv-check__body {
+		display: flex;
+		flex-direction: column;
+		gap: s.space(1);
+		min-width: 0;
+	}
+
+	.rv-check__text {
+		font-size: s.text(base);
+		cursor: pointer;
+	}
+
+	// The one control with no native equivalent: a text box that filters a list and returns the
+	// value of whatever was picked. See `ui/Combobox.tsx`. The list is `fixed` for the reason the
+	// picker popover is (see `.rv-pop` at the end of this file): the Staff drawer's body scrolls,
+	// and an absolutely-positioned list inside it is clipped at the body's edge. Its coordinates
+	// come from `useAnchoredPopover`, so there is no `top`/`left` here - and nothing left for a
+	// `position: relative` wrapper to anchor.
+	.rv-combo__list {
+		position: fixed;
+		z-index: s.z(popover);
+		max-height: 240px;
+		overflow-y: auto;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface-raised);
+		box-shadow: var(--rv-shadow-pop);
+	}
+
+	.rv-combo__option {
+		display: block;
+		width: 100%;
+		padding: s.space(3) s.space(5);
+		border: 0;
+		background: none;
+		color: var(--rv-text);
+		font-size: s.text(base);
+		text-align: left;
+		cursor: pointer;
+
+		// Driven by the keyboard as well as the pointer, so the highlight follows arrow keys rather
+		// than only the mouse.
+		&[data-active='true'] {
+			background: var(--rv-accent-soft);
+			color: var(--rv-accent);
+		}
+	}
+
+	.rv-combo__empty {
+		padding: s.space(3) s.space(5);
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+	}
+
+	// -----------------------------------------------------------------------------
+	// Panels and layout helpers
+	// -----------------------------------------------------------------------------
+	.rv-panel {
+		border: 1px solid var(--rv-line);
+		border-radius: s.radius(md);
+		background: var(--rv-surface);
+	}
+
+	.rv-panel__head {
+		display: flex;
+		align-items: center;
+		gap: s.space(5);
+		padding: s.space(5) s.space(6);
+		border-bottom: 1px solid var(--rv-line);
+	}
+
+	.rv-panel__title {
+		font-size: s.text(lg);
+		font-weight: s.weight(semi);
+		letter-spacing: -.01em;
+	}
+
+	.rv-panel__body {
+		padding: s.space(6);
+	}
+
+	// The mirror of the head, and the reason a pager belongs INSIDE the card: page controls that
+	// sit below the border read as controls for the screen rather than for the table they page,
+	// which matters on a screen carrying more than one list.
+	.rv-panel__foot {
+		display: flex;
+		align-items: center;
+		gap: s.space(5);
+		padding: s.space(4) s.space(6);
+		border-top: 1px solid var(--rv-line);
+		color: var(--rv-text-dim);
+		font-size: s.text(sm);
+	}
+
+	// The right-hand end of a panel head: a count, a scope, a state. Always secondary to the
+	// title beside it, and never a control - a head that needs a button uses `.rv-btn` and the
+	// head's own `margin-left: auto` puts it in the same place.
+	.rv-panel__meta {
+		margin-left: auto;
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+	}
+
+	// The one panel an operator should hesitate over. The tint is carried by the card itself
+	// rather than by the button inside it, so the warning is visible while scrolling past
+	// without a red button having to sit on every screen to provide it.
+	.rv-panel--danger {
+		border-color: var(--rv-danger);
+		background: var(--rv-danger-soft);
+
+		.rv-panel__head {
+			border-bottom-color: var(--rv-danger);
+		}
+
+		.rv-panel__title {
+			color: var(--rv-danger);
+		}
+	}
+
+	.rv-stack {
+		display: flex;
+		flex-direction: column;
+		gap: s.space(6);
+
+		// A stack stretches its children across, which is right for a panel or a table and wrong for a
+		// button: "New service" has no business spanning the window. Scoped to direct children so a
+		// button inside a row further down still takes the row's own alignment.
+		> .rv-btn {
+			align-self: flex-start;
+		}
+	}
+
+	.rv-stack--tight {
+		gap: s.space(4);
+	}
+
+	.rv-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(4);
+	}
+
+	// -----------------------------------------------------------------------------
+	// The booking wizard
+	// -----------------------------------------------------------------------------
+	// The strip across the top of the manual-booking modal: one segment per step,
+	// its rail coloured as far as the work has gone. A finished step is a button
+	// back to itself, and each segment carries its step's answer under the name -
+	// the strip is the wizard's only running record of the choices already made.
+	.rv-steps {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		gap: s.space(4);
+	}
+
+	.rv-steps__step {
+		min-width: 0;
+		padding: s.space(3) 0 0;
+		border: 0;
+		border-top: 3px solid var(--rv-line);
+		background: none;
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+		text-align: left;
+		transition: border-color var(--rv-motion), color var(--rv-motion);
+
+		&:disabled {
+			cursor: default;
+		}
+	}
+
+	.rv-steps__step--done {
+		border-top-color: var(--rv-accent);
+		color: var(--rv-text-dim);
+		cursor: pointer;
+
+		&:hover {
+			color: var(--rv-accent);
+		}
+	}
+
+	.rv-steps__step[aria-current='step'] {
+		border-top-color: var(--rv-accent);
+		color: var(--rv-text);
+	}
+
+	.rv-steps__name {
+		display: block;
+		font-weight: s.weight(semi);
+	}
+
+	.rv-steps__value {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-variant-numeric: tabular-nums;
+	}
+
+	// One period of the day's open times - Morning, Afternoon, Evening - each a heading
+	// over a grid of starts. The wizard hands its whole body to this step, so the list
+	// breathes in columns instead of scrolling inside a 220px crate the way it used to
+	// when it shared one dialog with every other field.
+	.rv-slotgroup__title {
+		margin: 0 0 s.space(4);
+		color: var(--rv-text-dim);
+		font-size: s.text(sm);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-slotgroup__count {
+		margin-left: s.space(3);
+		color: var(--rv-text-faint);
+		font-weight: s.weight(normal);
+	}
+
+	.rv-slotgrid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+		gap: s.space(3);
+	}
+
+	.rv-slot {
+		height: 34px;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface);
+		color: var(--rv-text);
+		font-size: s.text(base);
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+		transition: border-color var(--rv-motion), background var(--rv-motion), color var(--rv-motion);
+
+		&:hover {
+			border-color: var(--rv-accent);
+			color: var(--rv-accent);
+		}
+
+		&[aria-pressed='true'] {
+			border-color: var(--rv-accent);
+			background: var(--rv-accent);
+			color: var(--rv-text-on-accent);
+			font-weight: s.weight(medium);
+		}
+	}
+
+	// The wizard's one two-column spread: the month grid on the left, the day's times on the
+	// right, because the date and the time are halves of ONE answer - picking a different day
+	// redraws the right half in place instead of marching the wizard backward. The times column
+	// alone scrolls (`min-height: 0` is what lets a grid child shrink below its content), so the
+	// calendar stays put however long the day's list runs.
+	.rv-when {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: s.space(7);
+	}
+
+	.rv-when__times {
+		min-height: 0;
+		overflow: auto;
+		display: flex;
+		flex-direction: column;
+		gap: s.space(6);
+		padding-left: s.space(7);
+		border-left: 1px solid var(--rv-line);
+	}
+
+	// Below the wide modal's own width the two halves cannot sit side by side;
+	// the calendar stacks over the times and the pane rule rotates with them.
+	@media screen and (max-width: #{s.$modal-wide-width}) {
+		.rv-when {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.rv-when__times {
+			padding-left: 0;
+			border-left: 0;
+			padding-top: s.space(6);
+			border-top: 1px solid var(--rv-line);
+		}
+	}
+
+	// The weekday toggles of a repeating run. A wrapping row rather than a column: seven boxes
+	// stacked down a drawer push the preview under them out of sight, and the preview is the one
+	// thing an owner has to see before pressing a button that files a whole season.
+	.rv-daypicks {
+		display: flex;
+		flex-wrap: wrap;
+		gap: s.space(3) s.space(5);
+	}
+
+	// A definition list read as a table of facts: label left, value right, aligned down the column.
+	// Every value here is a machine value - a key, a domain, a timestamp - so they are set in the mono
+	// face, which is also what makes a truncated key legible character by character.
+	.rv-facts {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: s.space(3) s.space(6);
+		margin: 0;
+
+		dt {
+			color: var(--rv-text-dim);
+			font-size: s.text(base);
+			font-weight: s.weight(normal);
+		}
+
+		dd {
+			margin: 0;
+			color: var(--rv-text);
+			font-family: #{s.$font-mono};
+			font-weight: s.weight(semi);
+			font-variant-numeric: tabular-nums;
+		}
+	}
+
+	// A history: what happened, when, and who did it. The timestamp leads because that is the column
+	// an operator scans down, and it is fixed-width so the rows line up as one block rather than as
+	// a ragged edge.
+	.rv-log {
+		border-top: 1px solid var(--rv-line-half);
+	}
+
+	.rv-log__entry {
+		display: grid;
+		grid-template-columns: max-content 1fr max-content;
+		gap: s.space(5);
+		align-items: baseline;
+		padding: s.space(3) 0;
+		border-bottom: 1px solid var(--rv-line-half);
+		font-size: s.text(sm);
+	}
+
+	.rv-log__when {
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+	}
+
+	.rv-log__who {
+		color: var(--rv-text-dim);
+		text-align: right;
+	}
+
+	.rv-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+		gap: s.space(5);
+	}
+
+	// Exactly two columns, never more. `.rv-grid` auto-fits, which is right for a row of filters
+	// and wrong for a form: at this screen's width it fits four, and four columns of labelled
+	// inputs is a spreadsheet rather than a form. A field that owns a sentence of help text, or
+	// a textarea, spans the pair with `.rv-grid__wide`.
+	.rv-grid--pair {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: s.space(5) s.space(6);
+	}
+
+	.rv-grid__wide {
+		grid-column: 1 / -1;
+	}
+
+	// A form page is read down a column, so it gets one rather than the full width of a monitor.
+	// Without this the fields keep their own width and strand the right two thirds of the screen
+	// empty, which reads as a page that failed to load the rest of itself.
+	.rv-form {
+		width: 100%;
+		max-width: 880px;
+	}
+
+	// Where a detail page sits in the product. Its last item is the thing itself and is not a
+	// link, so the trail always ends on the page the operator is already looking at.
+	.rv-crumbs {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(3);
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+
+		a {
+			color: var(--rv-text-dim);
+			text-decoration: none;
+
+			&:hover {
+				color: var(--rv-accent);
+				text-decoration: underline;
+			}
+		}
+	}
+
+	// The title line of a detail page: the name, then the chips that qualify it.
+	.rv-titlerow {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: s.space(5);
+	}
+
+	.rv-titlerow__name {
+		margin: 0;
+		color: var(--rv-text);
+		font-size: s.text(xl);
+		font-weight: s.weight(semi);
+		letter-spacing: -.02em;
+	}
+
+	.rv-spacer {
+		margin-left: auto;
+	}
+
+	.rv-caps {
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+		font-weight: s.weight(medium);
+		letter-spacing: s.$tracking-caps;
+		text-transform: uppercase;
+	}
+
+	.rv-dim {
+		color: var(--rv-text-dim);
+	}
+
+	.rv-faint {
+		color: var(--rv-text-faint);
+		font-size: s.text(sm);
+	}
+
+	// -----------------------------------------------------------------------------
+	// Tables
+	// -----------------------------------------------------------------------------
+	// A head over a table in ONE card is written `.rv-panel.rv-tablewrap` on a single element,
+	// not a panel wrapping a wrap. The two paint the same border and radius, so doubling them
+	// would draw two frames a pixel apart; combining them keeps one frame and adds the scroll.
+	// The head scrolls sideways with the table below the table's own `min-width`, which is a
+	// window narrower than this admin is built for and is accepted rather than worked around.
+	//
+	// A table is a card like any other panel, and this is the element that makes it one. Without
+	// the ground the rows showed the canvas through, so a list screen read as loose rules on a
+	// page rather than a table on a surface.
+	.rv-tablewrap {
+		overflow: auto;
+		border: 1px solid var(--rv-line);
+		border-radius: s.radius(md);
+		background: var(--rv-surface);
+	}
+
+	.rv-table {
+		width: 100%;
+		min-width: s.$table-min-width;
+
+		th {
+			position: sticky;
+			top: 0;
+			z-index: s.z(sticky);
+			padding: s.space(4) s.space(5);
+			border-bottom: 1px solid var(--rv-line-strong);
+			background: var(--rv-surface);
+			color: var(--rv-text-faint);
+			font-size: s.text(xs);
+			font-weight: s.weight(medium);
+			letter-spacing: s.$tracking-caps;
+			text-align: left;
+			text-transform: uppercase;
+			white-space: nowrap;
+		}
+
+		td {
+			height: var(--rv-row-height);
+			padding: s.space(4) s.space(5);
+			border-bottom: 1px solid var(--rv-line);
+			vertical-align: middle;
+		}
+
+		tbody tr:hover {
+			background: var(--rv-surface-sunk);
+		}
+
+		tbody tr:last-child td {
+			border-bottom: 0;
+		}
+	}
+
+	.rv-table__num {
+		text-align: right;
+		font-family: #{s.$font-mono};
+		font-variant-numeric: tabular-nums;
+	}
+
+	.rv-table__strong {
+		font-weight: s.weight(medium);
+	}
+
+	// A catalog row that opens an editor. The pointer says the whole row is the target, not just the
+	// name inside it.
+	.rv-table__row--pick {
+		cursor: pointer;
+	}
+
+	// Which row the editor beside it is showing. The bar on the left carries it, not the tint: a row
+	// that is merely hovered is also tinted, and the two states have to stay tellable apart.
+	.rv-table__row--selected {
+		background: var(--rv-accent-soft);
+
+		td:first-child {
+			box-shadow: inset 3px 0 0 0 var(--rv-accent);
+		}
+
+		&:hover {
+			background: var(--rv-accent-soft);
+		}
+	}
+
+	// A cancelled row is struck and faded rather than recoloured, so the state
+	// survives being printed, screenshotted, or read by somebody who cannot tell
+	// the hues apart.
+	.rv-table__row--void {
+		opacity: .52;
+
+		.rv-table__strong {
+			text-decoration: line-through;
+			text-decoration-thickness: 1px;
+		}
+	}
+
+	.rv-empty {
+		padding: s.space(10) s.space(6);
+		text-align: center;
+		color: var(--rv-text-dim);
+	}
+
+	.rv-empty__title {
+		margin-bottom: s.space(2);
+		color: var(--rv-text);
+		font-size: s.text(md);
+		font-weight: s.weight(semi);
+	}
+
+	// -----------------------------------------------------------------------------
+	// Status chips
+	//
+	// Shape carries the state and colour agrees with it. Reservant has nine booking
+	// states, which is more than hue alone can separate reliably for anybody.
+	// -----------------------------------------------------------------------------
+	// A pill, and the word inside it is the whole signal. There used to be a 6px square ahead of
+	// the label, meant as a status dot; at this type size it did not read as a dot but as a
+	// stray glyph in front of every word, and it repeated in colour what the border and the text
+	// already say. The modifiers carry the state.
+	.rv-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: s.space(3);
+		padding: s.space(1) s.space(4);
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(pill);
+		background: var(--rv-surface);
+		color: var(--rv-text-dim);
+		font-family: #{s.$font-sans};
+		font-size: s.text(xs);
+		white-space: nowrap;
+	}
+
+	.rv-chip--live {
+		border-color: var(--rv-accent);
+		background: var(--rv-accent-soft);
+		color: var(--rv-accent);
+	}
+
+	.rv-chip--attention {
+		border-color: var(--rv-attention-line);
+		background: var(--rv-attention-soft);
+		color: var(--rv-attention);
+		font-weight: s.weight(medium);
+	}
+
+	// Dashes read as provisional without spending a colour on it.
+	.rv-chip--provisional {
+		border-style: dashed;
+	}
+
+	// Which KIND of thing a row is, on the two screens that list both kinds in one table. The
+	// catalog exists to be one list for appointments and events together, so the type has to be
+	// scannable down a column rather than readable word by word.
+	//
+	// The obvious move is the design mock's teal-and-amber pair, and it is wrong here: amber is
+	// reserved for work that is blocked on the operator, and spending it on an ordinary
+	// classification would leave the one colour that means "you need to act" appearing on every
+	// event ever sold. Fill separates them instead. An appointment keeps the plain outline
+	// because it is the majority case on most sites, and the filled chip marks the exception a
+	// reader is actually scanning for.
+	.rv-chip--appointment {
+		border-color: var(--rv-line-strong);
+	}
+
+	.rv-chip--event {
+		border-color: var(--rv-line-strong);
+		background: var(--rv-surface-sunk);
+		color: var(--rv-text);
+		font-weight: s.weight(medium);
+	}
+
+	.rv-chip--void {
+		border-color: var(--rv-danger);
+		background: var(--rv-danger-soft);
+		color: var(--rv-danger);
+	}
+
+	// Settled history recedes. A round marker separates it from anything live.
+	.rv-chip--past {
+		color: var(--rv-text-faint);
+
+		&::before {
+			border-radius: 50%;
+		}
+	}
+
+	// -----------------------------------------------------------------------------
+	// Notices
+	// -----------------------------------------------------------------------------
+	.rv-notice {
+		display: flex;
+		gap: s.space(4);
+		padding: s.space(5) s.space(6);
+		border: 1px solid var(--rv-line-strong);
+		border-left-width: 3px;
+		border-radius: s.radius(sm);
+		background: var(--rv-surface);
+		font-size: s.text(base);
+	}
+
+	.rv-notice--info {
+		border-left-color: var(--rv-accent);
+	}
+
+	.rv-notice--warning {
+		border-left-color: var(--rv-attention);
+		background: var(--rv-attention-soft);
+	}
+
+	.rv-notice--error {
+		border-left-color: var(--rv-danger);
+		background: var(--rv-danger-soft);
+	}
+
+	.rv-notice--success {
+		border-left-color: var(--rv-success);
+		background: var(--rv-success-soft);
+	}
+
+	.rv-notice__title {
+		font-weight: s.weight(semi);
+	}
+
+	// -----------------------------------------------------------------------------
+	// Spinner
+	// -----------------------------------------------------------------------------
+	.rv-spinner {
+		display: inline-block;
+		width: 15px;
+		height: 15px;
+		border: 2px solid var(--rv-line-strong);
+		border-top-color: var(--rv-accent);
+		border-radius: 50%;
+		animation: rv-spin .7s linear infinite;
+	}
+
+	@keyframes rv-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	.rv-loading {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: s.space(4);
+		padding: s.space(10);
+		color: var(--rv-text-dim);
+	}
+
+	// -----------------------------------------------------------------------------
+	// Overlays: every dialog is a centred modal
+	// -----------------------------------------------------------------------------
+	// Starts BELOW the admin bar rather than at the top of the viewport. The bar is fixed and painted
+	// above everything wp-admin renders, so an overlay at `inset: 0` puts its own title and close
+	// button underneath it - the two things somebody needs the moment the dialog opens.
+	//
+	// One layer, one rule: dialogs on the same z paint in the order they open, because a dialog
+	// opened FROM another renders after it - as a later sibling (the booking dialog's reject and
+	// cancel confirms) or as a descendant - and equal z resolves by tree order. A confirm therefore
+	// always covers the dialog that asked for it, pickers included: a popover's z(popover) is
+	// trapped inside its own dialog's stacking context. Toasts still clear everything: they mount
+	// at the app root, where z(toast) outranks the overlay layer.
+	.rv-overlay {
+		position: fixed;
+		inset: s.$admin-bar-height 0 0;
+		z-index: s.z(modal);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: s.space(7);
+		background: var(--rv-overlay);
+	}
+
+	@media screen and (max-width: s.$admin-bar-breakpoint) {
+		.rv-overlay {
+			inset: s.$admin-bar-height-wide 0 0;
+		}
+	}
+
+	.rv-modal {
+		display: flex;
+		flex-direction: column;
+		width: min(#{s.$modal-width}, 100%);
+		max-height: 100%;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(lg);
+		background: var(--rv-surface);
+		box-shadow: var(--rv-shadow-pop);
+	}
+
+	.rv-modal--wide {
+		width: min(#{s.$modal-wide-width}, 100%);
+	}
+
+	// The wizard alone claims a HEIGHT: its steps swap whole bodies in and out, and a frame sized
+	// to each body would jump on every Continue - the one dialog whose stillness is part of the
+	// design. Everything else keeps hugging its content under the max-height cap.
+	.rv-modal--wizard {
+		height: min(640px, 100%);
+	}
+
+	.rv-overlay__head {
+		display: flex;
+		align-items: center;
+		gap: s.space(5);
+		padding: s.space(6) s.space(7);
+		border-bottom: 1px solid var(--rv-line);
+	}
+
+	.rv-overlay__title {
+		font-size: s.text(lg);
+		font-weight: s.weight(semi);
+		letter-spacing: -.01em;
+	}
+
+	// A stack in its own right. Callers pass content, not layout: a dialog body is always a column of
+	// blocks that need air between them, and the class that used to be asked for here landed on the
+	// frame instead, where it spaced the head off the body and left the content itself packed solid.
+	.rv-overlay__body {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: s.space(6);
+		overflow: auto;
+		padding: s.space(7);
+
+		> .rv-btn {
+			align-self: flex-start;
+		}
+	}
+
+	.rv-overlay__foot {
+		display: flex;
+		gap: s.space(4);
+		padding: s.space(6) s.space(7);
+		border-top: 1px solid var(--rv-line);
+	}
+
+	// -----------------------------------------------------------------------------
+	// Toasts
+	// -----------------------------------------------------------------------------
+	.rv-toasts {
+		position: fixed;
+		right: s.space(7);
+		bottom: s.space(7);
+		z-index: s.z(toast);
+		display: flex;
+		flex-direction: column;
+		gap: s.space(4);
+		max-width: 380px;
+	}
+
+	.rv-toast {
+		display: flex;
+		align-items: flex-start;
+		gap: s.space(5);
+		padding: s.space(5) s.space(6);
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(md);
+		background: var(--rv-surface-raised);
+		box-shadow: var(--rv-shadow-pop);
+		font-size: s.text(base);
+	}
+
+	.rv-toast--error {
+		border-left: 3px solid var(--rv-danger);
+	}
+
+	// -----------------------------------------------------------------------------
+	// The seat grid
+	//
+	// One drawing, two duties: the map editor renders EVERY grid position (seats and dark floor
+	// alike, each a paintable button), while the pickers - the wizard's and the widget's - render
+	// seats only, placed by coordinate into the same CSS grid so the floor draws itself as
+	// absence. `--rv-seatgrid-cols` is set inline by the component, which is what lets one class
+	// serve any room shape.
+	// -----------------------------------------------------------------------------
+	.rv-seatgrid-wrap {
+		overflow-x: auto;
+		padding: s.space(5);
+		border: 1px solid var(--rv-line);
+		border-radius: s.radius(md);
+		background: var(--rv-surface-sunk);
+	}
+
+	.rv-seatgrid {
+		display: grid;
+		grid-template-columns: repeat(var(--rv-seatgrid-cols), 32px);
+		grid-auto-rows: 28px;
+		gap: s.space(2);
+		width: max-content;
+	}
+
+	.rv-seat {
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		padding: 0;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface);
+		color: var(--rv-text);
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+		font-variant-numeric: tabular-nums;
+	}
+
+	// The zone paint: a tint of the zone's hue with a solid edge in it, so the grouping reads at a
+	// glance while the label stays on the surface colourway.
+	@for $slot from 0 through 7 {
+		.rv-seat--zone-#{$slot} {
+			border-color: var(--rv-zone-#{$slot});
+			background: color-mix(in srgb, var(--rv-zone-#{$slot}) 18%, var(--rv-surface));
+		}
+	}
+
+	// An inactive grid position, rendered only by the EDITOR: visibly paintable, honestly empty.
+	// The pickers never draw one - absence is the drawing.
+	.rv-tile {
+		padding: 0;
+		border: 1px dashed var(--rv-line);
+		border-radius: s.radius(sm);
+		background: transparent;
+	}
+
+	// The editor and the pickers render interactive cells as real <button>s; the read-only grid (a
+	// locked map) renders spans, which these do not touch.
+	button.rv-seat,
+	button.rv-tile {
+		cursor: pointer;
+
+		&:hover {
+			border-color: var(--rv-accent);
+		}
+
+		&:disabled {
+			cursor: default;
+		}
+	}
+
+	// A picker's claimed seat: present (the room's shape must not change with its sales), plainly
+	// not for sale, and not relying on colour alone.
+	.rv-seat--taken {
+		border-style: dashed;
+		background: var(--rv-surface-sunk);
+		color: var(--rv-text-faint);
+		text-decoration: line-through;
+
+		&:hover {
+			border-color: var(--rv-line-strong);
+		}
+	}
+
+	// A picker's chosen seat wins over any zone tint - the pick is the louder fact.
+	.rv-seat--picked {
+		border-color: var(--rv-accent);
+		background: var(--rv-accent);
+		color: var(--rv-text-on-accent);
+	}
+
+	// The zone legend both pickers and the editor share: a dot in the zone's hue beside its name
+	// and modifier.
+	.rv-zonelegend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: s.space(4) s.space(6);
+	}
+
+	.rv-zonelegend__chip {
+		display: inline-flex;
+		align-items: center;
+		gap: s.space(2);
+		font-size: s.text(sm);
+	}
+
+	.rv-zonelegend__dot {
+		width: 10px;
+		height: 10px;
+		border-radius: 3px;
+	}
+
+	@for $slot from 0 through 7 {
+		.rv-zonelegend__dot--#{$slot} {
+			background: var(--rv-zone-#{$slot});
+		}
+	}
+
+	// The editor's palette swatches - one per slot, the active one ringed.
+	.rv-swatch {
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(sm);
+		cursor: pointer;
+	}
+
+	@for $slot from 0 through 7 {
+		.rv-swatch--#{$slot} {
+			border-color: transparent;
+			background: var(--rv-zone-#{$slot});
+		}
+	}
+
+	.rv-swatch--on {
+		outline: 2px solid var(--rv-accent);
+		outline-offset: 1px;
+	}
+
+	// -----------------------------------------------------------------------------
+	// The error boundary's stack trace
+	// -----------------------------------------------------------------------------
+	.reservant-admin__error-detail {
+		overflow-x: auto;
+		margin: 0;
+		padding: s.space(5);
+		border-radius: s.radius(sm);
+		background: var(--rv-surface-sunk);
+		color: var(--rv-text-dim);
+		font-family: #{s.$font-mono};
+		font-size: s.text(xs);
+		white-space: pre-wrap;
+	}
+
+	// -----------------------------------------------------------------------------
+	// Narrow screens
+	// -----------------------------------------------------------------------------
+	@media (max-width: 782px) {
+		.rv-app {
+			flex-direction: column;
+			min-height: 0;
+		}
+
+		.rv-rail {
+			flex-direction: row;
+			width: 100%;
+			gap: s.space(2);
+			overflow-x: auto;
+			padding: s.space(4);
+			align-items: center;
+		}
+
+		.rv-rail__brand,
+		.rv-rail__group,
+		.rv-rail__foot {
+			display: none;
+		}
+
+		.rv-rail__item {
+			width: auto;
+			white-space: nowrap;
+		}
+
+		.rv-screen {
+			padding: s.space(5);
+		}
+
+		.rv-toasts {
+			right: s.space(5);
+			left: s.space(5);
+			bottom: s.space(5);
+			max-width: none;
+		}
+	}
+
+}
+
+// =============================================================================
+// Pickers: the popover the date and time fields open (ui/DateField.tsx,
+// ui/TimeField.tsx).
+//
+// A second `.reservant-admin` wrapper rather than more rules inside the one
+// above: this section is purely additive, and a repeated wrapper compiles to
+// the exact same 0-2-0 rank, so nothing already written changes hands.
+// =============================================================================
+.reservant-admin {
+
+	// The frame both pickers open. `position: fixed`, not absolute, and that is
+	// the load-bearing choice: a modal's body scrolls
+	// (`.rv-overlay__body { overflow: auto }`), and an absolutely-positioned
+	// popover inside a scrolling body is clipped at its edge - the calendar
+	// would open into a place the operator has to scroll the form to find.
+	// Fixed positioning resolves against the viewport, and `.rv-modal`
+	// declares no transform or filter, so no ancestor becomes a
+	// containing block and swallows it. The element stays in the field's own
+	// DOM, so the theme attribute and this wrapper still apply; its coordinates
+	// are written by `useAnchoredPopover` (ui/popover.tsx) at open time -
+	// measurements of where the trigger sits, not styling.
+	.rv-pop {
+		position: fixed;
+		// Above whichever overlay it opened inside, below the toasts: a failed
+		// save reports itself as a toast, and that message must stay visible
+		// over an open picker. The ordering argument lives on the $z map.
+		z-index: s.z(popover);
+		border: 1px solid var(--rv-line-strong);
+		border-radius: s.radius(md);
+		background: var(--rv-surface-raised);
+		box-shadow: var(--rv-shadow-pop);
+	}
+
+	// The trigger is a button wearing the `.rv-control` skin, so it lines up
+	// with the inputs beside it; this modifier settles what a button brings
+	// that an input never had - centred text and no layout for a caret.
+	.rv-control--picker {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: s.space(4);
+		text-align: left;
+		cursor: pointer;
+		// The value is a date or a time, so its digits keep the tabular width the tables use -
+		// but in the field face, not the mono one: a picker is an input among inputs, and the
+		// odd typeface out is what made these fields read as foreign in a filter row.
+		font-variant-numeric: tabular-nums;
+
+		svg {
+			flex: none;
+			opacity: .6;
+		}
+	}
+
+	.rv-picker__value {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	// An empty field says so in the help colour, the way a placeholder does.
+	.rv-picker__value--empty {
+		color: var(--rv-text-faint);
+	}
+
+	// -----------------------------------------------------------------------------
+	// The month grid, mapped onto react-day-picker's elements through its
+	// `classNames` prop (see CAL_CLASSNAMES in DateField.tsx). The library's own
+	// stylesheet is never imported: restyling shipped CSS from the outside is
+	// the specificity fight controls.tsx exists to end.
+	// -----------------------------------------------------------------------------
+	.rv-cal {
+		padding: s.space(5);
+		font-size: s.text(base);
+	}
+
+	// The nav buttons sit over the caption row, top right - the caption fills
+	// the row and leaves them the corner.
+	.rv-cal__months {
+		position: relative;
+	}
+
+	.rv-cal__nav {
+		position: absolute;
+		top: 0;
+		right: 0;
+		display: flex;
+		gap: s.space(1);
+	}
+
+	.rv-cal__navbtn {
+		display: grid;
+		place-items: center;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 0;
+		border-radius: s.radius(sm);
+		background: none;
+		color: var(--rv-text-dim);
+		cursor: pointer;
+
+		&:hover:not(:disabled) {
+			background: var(--rv-accent-soft);
+			color: var(--rv-accent);
+		}
+
+		&:disabled {
+			color: var(--rv-text-faint);
+			cursor: default;
+		}
+	}
+
+	.rv-cal__chevron {
+		width: 12px;
+		height: 12px;
+		fill: currentColor;
+	}
+
+	.rv-cal__caption {
+		display: flex;
+		align-items: center;
+		height: 26px;
+		margin-bottom: s.space(4);
+		padding: 0 s.space(2);
+	}
+
+	.rv-cal__caption-label {
+		font-size: s.text(base);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-cal__grid {
+		border-collapse: collapse;
+	}
+
+	.rv-cal__weekday {
+		width: 30px;
+		padding: s.space(2) 0;
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+		font-weight: s.weight(medium);
+		text-align: center;
+	}
+
+	.rv-cal__day {
+		padding: 0;
+		text-align: center;
+	}
+
+	// Days are figures, so they are set in the mono face like every other
+	// figure in this admin.
+	.rv-cal__daybtn {
+		display: grid;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		padding: 0;
+		border: 0;
+		border-radius: s.radius(sm);
+		background: none;
+		color: var(--rv-text);
+		font-family: #{s.$font-mono};
+		font-size: s.text(sm);
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+
+		&:hover {
+			background: var(--rv-accent-soft);
+		}
+
+		&:focus-visible {
+			outline: none;
+			box-shadow: 0 0 0 2px var(--rv-accent-soft), inset 0 0 0 1px var(--rv-accent);
+		}
+	}
+
+	.rv-cal__day--today .rv-cal__daybtn {
+		color: var(--rv-accent);
+		font-weight: s.weight(semi);
+	}
+
+	.rv-cal__day--selected .rv-cal__daybtn {
+		background: var(--rv-accent);
+		color: var(--rv-text-on-accent);
+	}
+
+	.rv-cal__day--outside .rv-cal__daybtn {
+		color: var(--rv-text-faint);
+	}
+
+	.rv-cal__day--disabled .rv-cal__daybtn {
+		background: none;
+		color: var(--rv-text-faint);
+		cursor: default;
+	}
+
+	// The booking wizard's when step renders this grid INLINE - half of one panel,
+	// not a field that opens one. Larger targets than the popover's: the calendar
+	// owns its column of the spread, and the popover's own padding goes because
+	// the overlay body already provides it.
+	.rv-cal--inline {
+		padding: 0;
+
+		.rv-cal__weekday {
+			width: 38px;
+		}
+
+		.rv-cal__daybtn {
+			width: 38px;
+			height: 38px;
+			font-size: s.text(base);
+		}
+	}
+
+	// -----------------------------------------------------------------------------
+	// The time list. Same dropdown-entry shape as `.rv-combo__option`, in its
+	// own class because the two controls highlight differently: the combobox
+	// marks nothing as chosen (choosing closes it), while this list keeps the
+	// stored time marked while the highlight travels.
+	// -----------------------------------------------------------------------------
+	.rv-pop__list {
+		max-height: 240px;
+		margin: 0;
+		padding: s.space(2) 0;
+		overflow-y: auto;
+		list-style: none;
+	}
+
+	.rv-pop__option {
+		display: block;
+		padding: s.space(3) s.space(5);
+		color: var(--rv-text);
+		font-family: #{s.$font-mono};
+		font-size: s.text(base);
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+
+		// The highlight follows keyboard and pointer through one attribute,
+		// exactly as the combobox does.
+		&[data-active='true'] {
+			background: var(--rv-accent-soft);
+			color: var(--rv-accent);
+		}
+
+		// The stored value - which may sit off the granularity grid, see
+		// TimeField.tsx - stays visibly the chosen one while the highlight
+		// travels elsewhere.
+		&[aria-selected='true'] {
+			font-weight: s.weight(semi);
+		}
+	}
+}
+
+// =============================================================================
+// The service detail pages. A second app-root block rather
+// than an insertion above, so this lands as a pure append: the wrapper repeats,
+// the specificity is identical, and the patterns before it are untouched.
+// =============================================================================
+.reservant-admin {
+
+	// One scannable fact on the event page's settings strip: a faint label, then its value.
+	// One "label value" pair on a summary strip. The label is set in sentence case for the same
+	// reason a field label is: the strip is a short SENTENCE about the thing above it ("Price
+	// 12.00, Payment Online, Capacity 20"), and capitalising every label turns four quiet facts
+	// into four competing headings while the values they exist to introduce recede behind them.
+	// The weight carries the split instead - faint label, bold value.
+	.rv-fact {
+		display: inline-flex;
+		align-items: baseline;
+		gap: s.space(2);
+		font-size: s.text(base);
+
+		> .rv-faint {
+			font-size: s.text(base);
+			font-weight: s.weight(normal);
+		}
+	}
+
+	// A row whose first and last members hold the edges - the strip's facts against its toggle,
+	// the dates panel's heading against its actions.
+	.rv-row--spread {
+		justify-content: space-between;
+	}
+
+	// The appointment page's save bar. Sticky, because six named sections scroll and the primary
+	// action must not scroll away with them - the drawer used to pin Save in its footer for the
+	// same reason.
+	// Sticky, so the save is reachable from anywhere down a long form. The shadow is what makes
+	// that legible: content scrolls UNDER this bar, and a plain white strip with one hairline on
+	// top reads as a gap in the page rather than as something in front of it, which is how a
+	// half-hidden row of fields ends up looking like a rendering fault.
+	.rv-savebar {
+		position: sticky;
+		bottom: 0;
+		z-index: s.z(sticky);
+		display: flex;
+		align-items: center;
+		gap: s.space(4);
+		padding: s.space(5) s.space(6);
+		border: 1px solid var(--rv-line);
+		border-radius: s.radius(md);
+		background: var(--rv-surface);
+		box-shadow: var(--rv-shadow-pop);
+	}
+
+	// The dates list's full-width divider rows: the past fold, the Show-older control and the
+	// Today marker. Quiet by design - they structure the list, they are not rows of it.
+	.rv-table__row--sep > td {
+		padding-top: s.space(3);
+		padding-bottom: s.space(3);
+		color: var(--rv-text-faint);
+		font-size: s.text(xs);
+		font-weight: s.weight(medium);
+		letter-spacing: s.$tracking-caps;
+		text-transform: uppercase;
+		background: var(--rv-surface-sunk);
+	}
+
+	// A date that already ran: kept, legible, visibly not the point of the page.
+	.rv-table__row--past > td {
+		color: var(--rv-text-faint);
+	}
+
+	// A date the composer has pencilled in but not filed: present in the one list, marked as not
+	// yet real by the tint and the dashed lead edge.
+	.rv-table__row--ghost > td {
+		background: var(--rv-accent-soft);
+
+		&:first-child {
+			border-left: 2px dashed var(--rv-accent);
+		}
+	}
+}

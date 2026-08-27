@@ -8,7 +8,7 @@ use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
 
 /**
- * `GET /services` (AGENTS.md section 5): the unauthenticated catalog the booking widget lists
+ * `GET /services`: the unauthenticated catalog the booking widget lists
  * from. Narrower than the admin catalog on purpose - see `ServicesController`. Seeded directly
  * through the repositories, the same way `RestApiTest` seeds the other public routes, rather than
  * through the (capability-gated) admin endpoints this route has nothing to do with.
