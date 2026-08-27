@@ -55,9 +55,10 @@ export type Tool = 'seat' | 'erase' | { zone: number } | null;
  * One press (`dragging` false, toggling) or drag-over (`dragging` true, applying without
  * toggling, so a sweep never unpaints itself) of an ARMED tool. The seat brush toggles or
  * paints; the eraser removes; a zone brush assigns its zone, painting a fresh seat where it
- * crosses floor.
+ * crosses floor. What a press MEANS (select vs armed, the inspector's fate) is the editor
+ * state module's `paint` transition; this is only the tile arithmetic under it.
  */
-function paintTiles( tiles: Tiles, tool: Exclude< Tool, null >, key: string, dragging: boolean ): Tiles {
+export function paintTiles( tiles: Tiles, tool: Exclude< Tool, null >, key: string, dragging: boolean ): Tiles {
 	const next: Tiles = new Map( tiles );
 	if ( 'seat' === tool ) {
 		if ( ! dragging && tiles.has( key ) ) {
@@ -72,40 +73,6 @@ function paintTiles( tiles: Tiles, tool: Exclude< Tool, null >, key: string, dra
 		next.set( key, { ...tile, zone: tool.zone } );
 	}
 	return next;
-}
-
-/**
- * The whole press/drag decision, state writes included, so the editor's own handler is a single
- * call: the select tool inspects an active tile, an armed tool paints, and an inspected tile
- * that the paint just removed closes its inspector.
- */
-export function applyPaint(
-	tiles: Tiles,
-	tool: Tool,
-	key: string,
-	dragging: boolean,
-	inspecting: string | null,
-	set: { tiles: ( next: Tiles ) => void; inspect: ( key: string | null ) => void }
-): void {
-	if ( null === tool ) {
-		if ( tiles.has( key ) ) {
-			set.inspect( key );
-		}
-		return;
-	}
-	const next = paintTiles( tiles, tool, key, dragging );
-	set.tiles( next );
-	if ( inspecting === key && ! next.has( key ) ) {
-		set.inspect( null );
-	}
-}
-
-/** The armed tool after a zones-list change: a zone brush pointing past the shortened list disarms. */
-export function retoolAfterZonesChange( tool: Tool, zoneCount: number ): Tool {
-	if ( null !== tool && 'seat' !== tool && 'erase' !== tool && tool.zone >= zoneCount ) {
-		return null;
-	}
-	return tool;
 }
 
 /** One tile's inspector edit applied; a key that is no longer a seat leaves the map untouched. */

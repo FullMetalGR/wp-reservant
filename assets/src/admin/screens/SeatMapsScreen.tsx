@@ -1,36 +1,16 @@
-import { useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { Button, Notice, Spinner, TextControl } from '../components/ui';
 import { isReferencedConflict } from '../api/client';
 import { useSaveSeatMap, useSeatMaps, useSettings } from '../api/queries';
-import type { SeatMap, SeatMapGrid } from '../api/types';
+import type { SeatMap } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
 import { useToasts, type ToastContextValue } from '../components/Toasts';
 import { ApiError, errorMessage } from '../../shared';
 import { PanelSection } from './services/pageChrome';
 import { ZonesPanel } from './seatmaps/ZonesPanel';
 import { EditorHeader, LayoutPanelSection, SeatInspector, SeedPanel } from './seatmaps/editorPanels';
-import {
-	applyPaint,
-	canSaveMap,
-	dropZone,
-	editorTiles,
-	editorZones,
-	hiddenCount,
-	orderedKeys,
-	patchTile,
-	retoolAfterZonesChange,
-	savePayload,
-	tileKey,
-	tileLabels,
-	type EditorZone,
-	type Tiles,
-	type Tool,
-} from './seatmaps/layout';
-
-/** The server's caps (`SeatMapLayout`), enforced here too so the steppers cannot promise an unsavable grid. */
-const MAX_ROWS = 26;
-const MAX_COLS = 40;
+import { MAX_COLS, MAX_ROWS, useSeatMapEditor, type EditorActions } from './seatmaps/editorState';
+import { canSaveMap, hiddenCount, orderedKeys, savePayload, tileLabels } from './seatmaps/layout';
 
 /**
  * The maps a 409 `referenced` has been observed for this session. Module-level rather than screen
@@ -49,37 +29,24 @@ function mapTitle( map: SeatMap | null ): string {
 	return null === map ? __( 'New seat map', 'reservant' ) : map.name;
 }
 
-/** The editor state a save answer or failure writes back into - named once, so the two handlers cannot drift. */
-interface EditorSetters {
-	setName: ( value: string ) => void;
-	setGrid: ( value: SeatMapGrid ) => void;
-	setZones: ( value: EditorZone[] ) => void;
-	setTiles: ( value: Tiles ) => void;
-	setInspecting: ( value: string | null ) => void;
-}
-
 /**
  * A save's landing: the first save of a new map routes to `#/{id}` (the create-then-detail
  * motion every create form shares); an existing map re-seeds the whole editor from the server's
- * answer, so what is on screen is exactly what is stored - auto labels, zone ids and all.
+ * answer through the state module's `saved` transition, so what is on screen is exactly what is
+ * stored - auto labels, zone ids and all.
  */
 function applySavedMap(
 	saved: SeatMap,
 	map: SeatMap | null,
-	currency: string,
 	addToast: ToastContextValue[ 'addToast' ],
-	set: EditorSetters
+	actions: EditorActions
 ): void {
 	addToast( __( 'Seat map saved.', 'reservant' ) );
 	if ( null === map ) {
 		window.location.hash = `#/${ saved.id }`;
 		return;
 	}
-	set.setName( saved.name );
-	set.setGrid( saved.grid );
-	set.setZones( editorZones( saved, currency ) );
-	set.setTiles( editorTiles( saved ) );
-	set.setInspecting( null );
+	actions.saved( saved );
 }
 
 /**
@@ -92,15 +59,15 @@ function saveMapFailure(
 	error: Error,
 	map: SeatMap | null,
 	addToast: ToastContextValue[ 'addToast' ],
-	set: { setLayoutError: ( value: string | null ) => void; setLocked: ( value: boolean ) => void }
+	actions: EditorActions
 ): void {
 	if ( error instanceof ApiError && 400 === error.status ) {
-		set.setLayoutError( errorMessage( error ) );
+		actions.saveRefused( errorMessage( error ) );
 		return;
 	}
 	if ( isReferencedConflict( error ) && null !== map ) {
 		lockedMapIds.add( map.id );
-		set.setLocked( true );
+		actions.lockRefused();
 		addToast( errorMessage( error ), 'error' );
 		return;
 	}
@@ -168,59 +135,45 @@ function SeatMapEditor( { map, currency }: { map: SeatMap | null; currency: stri
 	const { addToast } = useToasts();
 	const saveSeatMap = useSaveSeatMap();
 
-	const [ name, setName ] = useState( map?.name ?? '' );
-	const [ grid, setGrid ] = useState< SeatMapGrid >( map?.grid ?? { rows: 5, cols: 8 } );
-	const [ zones, setZones ] = useState< EditorZone[] >( null === map ? [] : editorZones( map, currency ) );
-	const [ tiles, setTiles ] = useState< Tiles >( null === map ? new Map() : editorTiles( map ) );
-	// A fresh map opens with the seat brush armed - painting is the first act. An existing one
-	// opens on Select: reading and renaming are likelier than repainting.
-	const [ tool, setTool ] = useState< Tool >( null === map ? 'seat' : null );
-	const [ inspecting, setInspecting ] = useState< string | null >( null );
-	const [ layoutError, setLayoutError ] = useState< string | null >( null );
-	const [ locked, setLocked ] = useState( () => null !== map && lockedMapIds.has( map.id ) );
+	// The whole editor state and its invariants, one module (`editorState.ts`): a press paints or
+	// inspects, a zone deletion disarms its brush and remaps tiles in the same transition, and a
+	// save answer re-seeds the layout - the screen only renders and dispatches.
+	const { state, actions } = useSeatMapEditor( {
+		map,
+		currency,
+		locked: null !== map && lockedMapIds.has( map.id ),
+	} );
 
-	const labels = tileLabels( tiles, grid );
-	const seatTotal = orderedKeys( tiles, grid ).length;
-
-	// The press/drag decision is `applyPaint()`'s, whole - this handler only names the setters.
-	const paint = ( row: number, col: number, dragging: boolean ): void =>
-		applyPaint( tiles, tool, tileKey( row, col ), dragging, inspecting, {
-			tiles: setTiles,
-			inspect: setInspecting,
-		} );
-
-	function resize( patch: Partial< SeatMapGrid > ): void {
-		setGrid( { ...grid, ...patch } );
-	}
+	const labels = tileLabels( state.tiles, state.grid );
+	const seatTotal = orderedKeys( state.tiles, state.grid ).length;
 
 	function handleSave(): void {
-		setLayoutError( null );
+		actions.saveStarted();
 		saveSeatMap.mutate(
-			{ id: map?.id, ...savePayload( name, grid, zones, tiles, currency ) },
+			{ id: map?.id, ...savePayload( state.name, state.grid, state.zones, state.tiles, currency ) },
 			{
-				onSuccess: ( saved ) =>
-					applySavedMap( saved, map, currency, addToast, { setName, setGrid, setZones, setTiles, setInspecting } ),
-				onError: ( error ) => saveMapFailure( error, map, addToast, { setLayoutError, setLocked } ),
+				onSuccess: ( saved ) => applySavedMap( saved, map, addToast, actions ),
+				onError: ( error ) => saveMapFailure( error, map, addToast, actions ),
 			}
 		);
 	}
 
 	const title = mapTitle( map );
-	const inspected = null === inspecting ? undefined : tiles.get( inspecting );
+	const inspected = null === state.inspecting ? undefined : state.tiles.get( state.inspecting );
 
 	return (
 		<div className="rv-form rv-stack">
 			<SeatMapCrumbs name={ title } />
-			<EditorHeader title={ title } locked={ locked } />
+			<EditorHeader title={ title } locked={ state.locked } />
 
 			<PanelSection title={ __( 'Basics', 'reservant' ) }>
 				<TextControl
 					__next40pxDefaultSize
 					__nextHasNoMarginBottom
 					label={ __( 'Name', 'reservant' ) }
-					value={ name }
-					disabled={ locked }
-					onChange={ setName }
+					value={ state.name }
+					disabled={ state.locked }
+					onChange={ actions.rename }
 				/>
 				<div className="rv-row">
 					<TextControl
@@ -230,9 +183,9 @@ function SeatMapEditor( { map, currency }: { map: SeatMap | null; currency: stri
 						min={ 1 }
 						max={ MAX_ROWS }
 						label={ __( 'Grid rows', 'reservant' ) }
-						value={ String( grid.rows ) }
-						disabled={ locked }
-						onChange={ ( value ) => resize( { rows: Math.min( Math.max( parseInt( value, 10 ) || 1, 1 ), MAX_ROWS ) } ) }
+						value={ String( state.grid.rows ) }
+						disabled={ state.locked }
+						onChange={ ( value ) => actions.resize( { rows: parseInt( value, 10 ) || 1 } ) }
 					/>
 					<TextControl
 						__next40pxDefaultSize
@@ -241,73 +194,60 @@ function SeatMapEditor( { map, currency }: { map: SeatMap | null; currency: stri
 						min={ 1 }
 						max={ MAX_COLS }
 						label={ __( 'Grid columns', 'reservant' ) }
-						value={ String( grid.cols ) }
-						disabled={ locked }
-						onChange={ ( value ) => resize( { cols: Math.min( Math.max( parseInt( value, 10 ) || 1, 1 ), MAX_COLS ) } ) }
+						value={ String( state.grid.cols ) }
+						disabled={ state.locked }
+						onChange={ ( value ) => actions.resize( { cols: parseInt( value, 10 ) || 1 } ) }
 					/>
 				</div>
 				<SeedPanel
-					locked={ locked }
-					hasTiles={ tiles.size > 0 }
+					locked={ state.locked }
+					hasTiles={ state.tiles.size > 0 }
 					maxRows={ MAX_ROWS }
 					maxCols={ MAX_COLS }
-					onFill={ ( built ) => {
-						setLayoutError( null );
-						setGrid( built.grid );
-						setTiles( built.tiles );
-						setInspecting( null );
-					} }
-					onOverflow={ setLayoutError }
+					onFill={ ( built ) => actions.seed( built.grid, built.tiles ) }
+					onOverflow={ actions.seedOverflow }
 				/>
 			</PanelSection>
 
 			<PanelSection title={ __( 'Zones', 'reservant' ) }>
 				<ZonesPanel
-					zones={ zones }
+					zones={ state.zones }
 					currency={ currency }
-					disabled={ locked }
-					onChange={ ( next ) => {
-						setZones( next );
-						// A zone brush pointing past the shortened list would paint garbage.
-						setTool( retoolAfterZonesChange( tool, next.length ) );
-					} }
-					onDelete={ ( index ) => {
-						setZones( zones.filter( ( _, at ) => at !== index ) );
-						setTiles( dropZone( tiles, index ) );
-						setTool( null );
-					} }
+					disabled={ state.locked }
+					onChange={ actions.zonesChanged }
+					onDelete={ actions.zoneDeleted }
 				/>
 			</PanelSection>
 
 			<PanelSection title={ __( 'Layout', 'reservant' ) }>
 				<LayoutPanelSection
-					locked={ locked }
-					zones={ zones }
-					tool={ tool }
-					onArm={ setTool }
-					grid={ grid }
-					tiles={ tiles }
+					locked={ state.locked }
+					zones={ state.zones }
+					tool={ state.tool }
+					onArm={ actions.arm }
+					grid={ state.grid }
+					tiles={ state.tiles }
 					labels={ labels }
-					onPress={ ( row, col ) => paint( row, col, false ) }
-					onDragOver={ ( row, col ) => paint( row, col, true ) }
+					onPress={ ( row, col ) => actions.paint( row, col, false ) }
+					onDragOver={ ( row, col ) => actions.paint( row, col, true ) }
 					currency={ currency }
 					seatTotal={ seatTotal }
-					hidden={ hiddenCount( tiles, grid ) }
-					layoutError={ layoutError }
+					hidden={ hiddenCount( state.tiles, state.grid ) }
+					layoutError={ state.layoutError }
 				/>
 			</PanelSection>
 
-			{ null !== inspecting && undefined !== inspected && (
+			{ null !== state.inspecting && undefined !== inspected && (
 				<PanelSection
 					/* translators: %s: the seat's current name. */
-					title={ sprintf( __( 'Seat %s', 'reservant' ), labels.get( inspecting ) ?? '' ) }
+					title={ sprintf( __( 'Seat %s', 'reservant' ), labels.get( state.inspecting ) ?? '' ) }
 				>
 					<SeatInspector
 						tile={ inspected }
-						zones={ zones }
-						locked={ locked }
-						onEdit={ ( patch ) => setTiles( patchTile( tiles, inspecting, patch ) ) }
-						onClose={ () => setInspecting( null ) }
+						zones={ state.zones }
+						locked={ state.locked }
+						onEdit={ actions.editTile }
+						onClose={ actions.closeInspector }
 					/>
 				</PanelSection>
 			) }
@@ -315,7 +255,7 @@ function SeatMapEditor( { map, currency }: { map: SeatMap | null; currency: stri
 			<div className="rv-savebar">
 				<Button
 					variant="primary"
-					disabled={ ! canSaveMap( name, seatTotal, locked ) }
+					disabled={ ! canSaveMap( state.name, seatTotal, state.locked ) }
 					isBusy={ saveSeatMap.isPending }
 					onClick={ handleSave }
 				>
