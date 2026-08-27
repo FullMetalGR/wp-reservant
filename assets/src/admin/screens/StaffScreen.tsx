@@ -1,6 +1,7 @@
 import { useState } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, Notice, Spinner } from '../components/ui';
+import { Button, CheckboxControl } from '../components/ui';
+import { DetailStates, ListContent, ListStatus, resolveListDetail } from '../components/listDetail';
 import { useResources } from '../api/queries';
 import type { Resource } from '../api/types';
 import { RowSelectButton } from '../components/RowSelectButton';
@@ -13,15 +14,6 @@ interface StaffTableProps {
 }
 
 function StaffTable( { resources, onSelect }: StaffTableProps ) {
-	if ( 0 === resources.length ) {
-		return (
-			<div className="rv-panel rv-empty">
-				<p className="rv-empty__title">{ __( 'No staff yet', 'reservant' ) }</p>
-				<p>{ __( 'Add the people who take bookings, then give each one their hours.', 'reservant' ) }</p>
-			</div>
-		);
-	}
-
 	return (
 		<div className="rv-tablewrap">
 			{ /* The list-screen head every catalog card carries: what this table is, and how many
@@ -86,34 +78,18 @@ function StaffDetailRoute( { id }: { id: string } ) {
 		return <StaffDetailPage resource={ null } />;
 	}
 
-	if ( resourcesQuery.isLoading ) {
-		return <Spinner />;
-	}
-	if ( resourcesQuery.isError ) {
+	const state = resolveListDetail( resourcesQuery, id );
+	if ( 'found' !== state.kind ) {
 		return (
-			<Notice status="error" isDismissible={ false }>
-				{ __( 'Could not load staff.', 'reservant' ) }
-			</Notice>
+			<DetailStates
+				state={ state }
+				errorText={ __( 'Could not load staff.', 'reservant' ) }
+				notFoundText={ __( 'No staff member with this id.', 'reservant' ) }
+			/>
 		);
 	}
 
-	const resource = ( resourcesQuery.data ?? [] ).find( ( row ) => row.id === Number( id ) );
-	if ( undefined === resource ) {
-		return (
-			<div className="rv-stack">
-				<div>
-					<Button variant="link" onClick={ () => ( window.location.hash = '' ) }>
-						{ __( 'Back to the list', 'reservant' ) }
-					</Button>
-				</div>
-				<Notice status="warning" isDismissible={ false }>
-					{ __( 'No staff member with this id.', 'reservant' ) }
-				</Notice>
-			</div>
-		);
-	}
-
-	return <StaffDetailPage resource={ resource } />;
+	return <StaffDetailPage resource={ state.row } />;
 }
 
 export interface StaffScreenProps {
@@ -153,12 +129,7 @@ function StaffList() {
 
 	return (
 		<div className="rv-stack">
-			{ resourcesQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load staff.', 'reservant' ) }
-				</Notice>
-			) }
-			{ resourcesQuery.isLoading && <Spinner /> }
+			<ListStatus query={ resourcesQuery } errorText={ __( 'Could not load staff.', 'reservant' ) } />
 
 			<div>
 				<Button variant="primary" onClick={ () => ( window.location.hash = '#/new' ) }>
@@ -177,14 +148,21 @@ function StaffList() {
 				onChange={ setShowInactive }
 			/>
 
-			<StaffTable
-				resources={ visibleResources }
-				onSelect={ ( resource ) => {
-					// The row routes to the member's own page - the detail-only hash convention
-					// (`App.parseHash`), exactly as a services row routes to its service.
-					window.location.hash = `#/${ resource.id }`;
-				} }
-			/>
+			<ListContent
+				query={ resourcesQuery }
+				count={ visibleResources.length }
+				emptyTitle={ __( 'No staff yet', 'reservant' ) }
+				emptyBody={ __( 'Add the people who take bookings, then give each one their hours.', 'reservant' ) }
+			>
+				<StaffTable
+					resources={ visibleResources }
+					onSelect={ ( resource ) => {
+						// The row routes to the member's own page - the detail-only hash convention
+						// (`App.parseHash`), exactly as a services row routes to its service.
+						window.location.hash = `#/${ resource.id }`;
+					} }
+				/>
+			</ListContent>
 
 			{ /* A real card, not a loose heading over loose rows: the head names the section and
 			     its scope, the body holds the dates and the add form. The scope meta earns its place

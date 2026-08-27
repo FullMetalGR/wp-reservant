@@ -1,5 +1,6 @@
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { Button, Notice, Spinner, TextControl } from '../components/ui';
+import { DetailStates, ListContent, ListStatus, resolveListDetail } from '../components/listDetail';
 import { isReferencedConflict } from '../api/client';
 import { useSaveSeatMap, useSeatMaps, useSettings } from '../api/queries';
 import type { SeatMap } from '../api/types';
@@ -274,34 +275,18 @@ function SeatMapDetailRoute( { id }: { id: string } ) {
 		return <SeatMapDetailPage map={ null } />;
 	}
 
-	if ( seatMapsQuery.isLoading ) {
-		return <Spinner />;
-	}
-	if ( seatMapsQuery.isError ) {
+	const state = resolveListDetail( seatMapsQuery, id );
+	if ( 'found' !== state.kind ) {
 		return (
-			<Notice status="error" isDismissible={ false }>
-				{ __( 'Could not load seat maps.', 'reservant' ) }
-			</Notice>
+			<DetailStates
+				state={ state }
+				errorText={ __( 'Could not load seat maps.', 'reservant' ) }
+				notFoundText={ __( 'No seat map with this id.', 'reservant' ) }
+			/>
 		);
 	}
 
-	const map = ( seatMapsQuery.data ?? [] ).find( ( row ) => row.id === Number( id ) );
-	if ( undefined === map ) {
-		return (
-			<div className="rv-stack">
-				<div>
-					<Button variant="link" onClick={ () => ( window.location.hash = '' ) }>
-						{ __( 'Back to the list', 'reservant' ) }
-					</Button>
-				</div>
-				<Notice status="warning" isDismissible={ false }>
-					{ __( 'No seat map with this id.', 'reservant' ) }
-				</Notice>
-			</div>
-		);
-	}
-
-	return <SeatMapDetailPage map={ map } />;
+	return <SeatMapDetailPage map={ state.row } />;
 }
 
 export interface SeatMapsScreenProps {
@@ -328,12 +313,7 @@ function SeatMapList() {
 
 	return (
 		<div className="rv-stack">
-			{ seatMapsQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load seat maps.', 'reservant' ) }
-				</Notice>
-			) }
-			{ seatMapsQuery.isLoading && <Spinner /> }
+			<ListStatus query={ seatMapsQuery } errorText={ __( 'Could not load seat maps.', 'reservant' ) } />
 
 			<div>
 				<Button variant="primary" onClick={ () => ( window.location.hash = '#/new' ) }>
@@ -341,12 +321,12 @@ function SeatMapList() {
 				</Button>
 			</div>
 
-			{ 0 === seatMaps.length ? (
-				<div className="rv-panel rv-empty">
-					<p className="rv-empty__title">{ __( 'No seat maps yet', 'reservant' ) }</p>
-					<p>{ __( 'A seat map gives an event named seats instead of a headcount.', 'reservant' ) }</p>
-				</div>
-			) : (
+			<ListContent
+				query={ seatMapsQuery }
+				count={ seatMaps.length }
+				emptyTitle={ __( 'No seat maps yet', 'reservant' ) }
+				emptyBody={ __( 'A seat map gives an event named seats instead of a headcount.', 'reservant' ) }
+			>
 				<div className="rv-tablewrap">
 					{ /* The list-screen head every catalog card carries: what this table is, and how
 					     many rows it holds. The count is of MAPS, not seats - the Seats column already
@@ -392,7 +372,7 @@ function SeatMapList() {
 						</tbody>
 					</table>
 				</div>
-			) }
+			</ListContent>
 		</div>
 	);
 }

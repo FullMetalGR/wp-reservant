@@ -1,9 +1,10 @@
 import { useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
-import { Button, CheckboxControl, Notice, SegmentedControl, Spinner } from '../components/ui';
+import { CheckboxControl, SegmentedControl } from '../components/ui';
 import { entitled } from '../entitlements';
 import { useSeatMaps, useServices } from '../api/queries';
 import type { Service, ServiceType } from '../api/types';
+import { DetailStates, ListContent, ListStatus, resolveListDetail } from '../components/listDetail';
 import { CatalogTable, recallTab, rememberTab, type CatalogView } from './services/catalog';
 import { NewServiceButton } from './services/NewServiceButton';
 import { AppointmentDetailPage } from './services/AppointmentDetailPage';
@@ -57,37 +58,21 @@ function ServiceDetailRoute( { id }: { id: string } ) {
 		return <NewServicePage type="event" />;
 	}
 
-	if ( servicesQuery.isLoading ) {
-		return <Spinner />;
-	}
-	if ( servicesQuery.isError ) {
+	const state = resolveListDetail( servicesQuery, id );
+	if ( 'found' !== state.kind ) {
 		return (
-			<Notice status="error" isDismissible={ false }>
-				{ __( 'Could not load services.', 'reservant' ) }
-			</Notice>
+			<DetailStates
+				state={ state }
+				errorText={ __( 'Could not load services.', 'reservant' ) }
+				notFoundText={ __( 'No service with this id.', 'reservant' ) }
+			/>
 		);
 	}
 
-	const service = ( servicesQuery.data ?? [] ).find( ( row ) => row.id === Number( id ) );
-	if ( undefined === service ) {
-		return (
-			<div className="rv-stack">
-				<div>
-					<Button variant="link" onClick={ () => ( window.location.hash = '' ) }>
-						{ __( 'Back to the list', 'reservant' ) }
-					</Button>
-				</div>
-				<Notice status="warning" isDismissible={ false }>
-					{ __( 'No service with this id.', 'reservant' ) }
-				</Notice>
-			</div>
-		);
+	if ( 'event' === state.row.type ) {
+		return <EventDetailPage service={ state.row } />;
 	}
-
-	if ( 'event' === service.type ) {
-		return <EventDetailPage service={ service } />;
-	}
-	return <AppointmentDetailPage service={ service } />;
+	return <AppointmentDetailPage service={ state.row } />;
 }
 
 export function ServicesScreen( { id }: ServicesScreenProps ) {
@@ -146,12 +131,7 @@ function ServiceCatalog() {
 
 	return (
 		<div className="rv-stack">
-			{ servicesQuery.isError && (
-				<Notice status="error" isDismissible={ false }>
-					{ __( 'Could not load services.', 'reservant' ) }
-				</Notice>
-			) }
-			{ servicesQuery.isLoading && <Spinner /> }
+			<ListStatus query={ servicesQuery } errorText={ __( 'Could not load services.', 'reservant' ) } />
 
 			{ /* One row holds the whole-catalog gestures, the way the bookings filter bar does:
 			     the New service menu on the left, the type strip against the right edge. The left
@@ -207,17 +187,24 @@ function ServiceCatalog() {
 				onChange={ setShowInactive }
 			/>
 
-			<CatalogTable
-				view={ view }
-				services={ visibleServices }
-				seatMaps={ seatMapsQuery.data ?? [] }
-				selectedId={ null }
-				onSelect={ ( service ) => {
-					// The row routes to the service's own page - the detail-only hash convention
-					// (`App.parseHash`), exactly as a bookings row routes to its booking.
-					window.location.hash = `#/${ service.id }`;
-				} }
-			/>
+			<ListContent
+				query={ servicesQuery }
+				count={ visibleServices.length }
+				emptyTitle={ __( 'No services yet', 'reservant' ) }
+				emptyBody={ __( 'A service is the thing a customer books. Add the first one from the button above.', 'reservant' ) }
+			>
+				<CatalogTable
+					view={ view }
+					services={ visibleServices }
+					seatMaps={ seatMapsQuery.data ?? [] }
+					selectedId={ null }
+					onSelect={ ( service ) => {
+						// The row routes to the service's own page - the detail-only hash convention
+						// (`App.parseHash`), exactly as a bookings row routes to its booking.
+						window.location.hash = `#/${ service.id }`;
+					} }
+				/>
+			</ListContent>
 		</div>
 	);
 }

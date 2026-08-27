@@ -247,17 +247,12 @@ export interface CatalogTableProps {
 	onSelect: ( service: Service ) => void;
 }
 
-/** One catalog table at a time, its columns chosen by the view. The Name column stays second whatever the view - it is the row's handle. */
+/**
+ * One catalog table at a time, its columns chosen by the view. The Name column stays second
+ * whatever the view - it is the row's handle. The empty state is the caller's (`ListContent`,
+ * which knows whether the list has settled); this table always has rows to draw.
+ */
 export function CatalogTable( { view, services, seatMaps, selectedId, onSelect }: CatalogTableProps ) {
-	if ( 0 === services.length ) {
-		return (
-			<div className="rv-panel rv-empty">
-				<p className="rv-empty__title">{ __( 'No services yet', 'reservant' ) }</p>
-				<p>{ __( 'A service is the thing a customer books. Add the first one from the button above.', 'reservant' ) }</p>
-			</div>
-		);
-	}
-
 	const columns = columnsFor( view );
 
 	// One card, not a panel holding a second table card: `.rv-panel` and `.rv-tablewrap` paint
