@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from '@wordpress/element';
+import { Fragment, useMemo } from '@wordpress/element';
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { Button, CheckboxControl, Modal, Notice, SelectControl, Spinner, TextControl } from '../components/ui';
 import { addDays, format } from 'date-fns';
@@ -24,24 +24,28 @@ import type {
 	Resource,
 	Service,
 } from '../api/types';
-import { siteToday } from '../calendar/navigation';
 import { useToasts, type ToastContextValue } from '../components/Toasts';
 import { SeatGrid, seatPrice } from '../components/SeatGrid';
 import { staffFilterShown } from './bookings/filterRules';
 import { siteTime, timeRange } from './events/DatesList';
+import {
+	MAX_EVENT_SEATS,
+	placesCount,
+	usePruneClaimed,
+	useWizardState,
+	whenStepComplete,
+	wizardFork,
+	type SegmentState,
+	type WizardActions,
+	type WizardFork,
+	type WizardState,
+} from './manualbooking/wizardState';
 import { ApiError, errorMessage, formatMoney, utcToSite, ymd } from '../../shared';
-
-interface SegmentState {
-	serviceId: number;
-	resourceId: number | undefined;
-}
 
 /** `SelectControl`'s "unselected" placeholder - `0` is never a real service id. */
 const NO_SERVICE = '0';
 /** `SelectControl`'s "no pin" option for the per-segment staff select. */
 const ANY_STAFF = '';
-/** The server's own per-booking ceiling (`BookingsAdminController::MAX_SEATS`), enforced at the picker too. */
-const MAX_EVENT_SEATS = 20;
 
 /**
  * Both selects below filter on `status === 'active'`, and those filters are load-bearing:
@@ -525,20 +529,13 @@ function EventWhenStep( {
 	);
 }
 
-/** A pick toggled against the cap: off if present, on if the ceiling allows, unchanged otherwise. */
-function toggleSeat( current: number[], seatId: number ): number[] {
-	if ( current.includes( seatId ) ) {
-		return current.filter( ( id ) => id !== seatId );
-	}
-	return current.length >= MAX_EVENT_SEATS ? current : [ ...current, seatId ];
-}
-
 interface EventSeatLegProps {
 	mapped: boolean;
 	chosenService: Service | undefined;
 	seatsQuery: UseQueryResult< OccurrenceSeatsResponse, Error >;
 	pickedSeats: number[];
-	onPickedSeats: ( picked: number[] ) => void;
+	/** One press on one seat - the wizard's state module applies the toggle-with-cap rule. */
+	onToggleSeat: ( seatId: number ) => void;
 	places: string;
 	onPlaces: ( value: string ) => void;
 }
@@ -548,7 +545,7 @@ interface EventSeatLegProps {
  * (loading and failure said in place), a places count on an open one. Rendered by the wizard
  * only once a sitting is chosen.
  */
-function EventSeatLeg( { mapped, chosenService, seatsQuery, pickedSeats, onPickedSeats, places, onPlaces }: EventSeatLegProps ) {
+function EventSeatLeg( { mapped, chosenService, seatsQuery, pickedSeats, onToggleSeat, places, onPlaces }: EventSeatLegProps ) {
 	if ( ! mapped ) {
 		return (
 			<div className="rv-row">
@@ -584,7 +581,7 @@ function EventSeatLeg( { mapped, chosenService, seatsQuery, pickedSeats, onPicke
 			basePriceMinor={ chosenService.price_minor }
 			currency={ chosenService.currency }
 			picked={ pickedSeats }
-			onToggle={ ( seatId ) => onPickedSeats( toggleSeat( pickedSeats, seatId ) ) }
+			onToggle={ onToggleSeat }
 		/>
 	);
 }
@@ -618,117 +615,6 @@ function stripMetas(
 		},
 		{ name: __( 'Customer', 'reservant' ), value: customerName.trim() },
 	];
-}
-
-/**
- * Defaults the first segment to the first bookable appointment service once the catalog loads,
- * so a single-service business never has to touch the select at all.
- */
-function useDefaultService(
-	services: Service[] | undefined,
-	setSegments: ( update: ( current: SegmentState[] ) => SegmentState[] ) => void
-): void {
-	useEffect( () => {
-		const firstService = services?.find( ( service ) => 'appointment' === service.type && 'active' === service.status );
-		if ( undefined === firstService ) {
-			return;
-		}
-		setSegments( ( current ) => {
-			const first = current[ 0 ];
-			return undefined !== first && 0 === first.serviceId
-				? [ { ...first, serviceId: firstService.id }, ...current.slice( 1 ) ]
-				: current;
-		} );
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- setSegments is a state setter, stable by contract.
-	}, [ services ] );
-}
-
-/**
- * A refetched grid may report seats claimed since they were picked (another phone, the widget, a
- * lost `seat_taken` race) - prune them rather than submit a doomed pick, and say so.
- */
-function usePrunedPicks(
-	claimed: number[] | undefined,
-	setPickedSeats: ( update: ( current: number[] ) => number[] ) => void,
-	addToast: ToastContextValue[ 'addToast' ]
-): void {
-	// Keyed by the claim list's CONTENT, not the array identity a refetch mints anew.
-	const claimedKey = JSON.stringify( claimed ?? [] );
-	useEffect( () => {
-		if ( undefined === claimed ) {
-			return;
-		}
-		setPickedSeats( ( current ) => {
-			const kept = current.filter( ( id ) => ! claimed.includes( id ) );
-			if ( kept.length < current.length ) {
-				addToast( __( 'A picked seat was just taken by someone else - pick another.', 'reservant' ), 'error' );
-			}
-			return kept;
-		} );
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- see claimedKey above.
-	}, [ claimedKey ] );
-}
-
-/**
- * One segment edited, with the fork applied: choosing an event in the FIRST select collapses
- * the chain to that one segment with no staff pin - the API books exactly one of appointment or
- * event, so trailing segments would be a promise the submit cannot keep.
- */
-function segmentsAfterUpdate(
-	current: SegmentState[],
-	index: number,
-	patch: Partial< SegmentState >,
-	services: Service[]
-): SegmentState[] {
-	const next = current.map( ( segment, i ) => ( i === index ? { ...segment, ...patch } : segment ) );
-	if ( 0 === index && undefined !== patch.serviceId ) {
-		const picked = services.find( ( service ) => service.id === patch.serviceId );
-		if ( 'event' === picked?.type ) {
-			const first = next[ 0 ];
-			return undefined === first ? next : [ { ...first, resourceId: undefined } ];
-		}
-	}
-	return next;
-}
-
-/** Which wizard the first segment's service makes this, and the facts every branch reads off it. */
-function wizardFork(
-	services: Service[],
-	segments: SegmentState[]
-): {
-	chosenService: Service | undefined;
-	mode: 'appointment' | 'event';
-	mapped: boolean;
-	firstServiceId: number;
-} {
-	const firstServiceId = segments[ 0 ]?.serviceId ?? 0;
-	const chosenService = services.find( ( service ) => service.id === firstServiceId );
-	const mode: 'appointment' | 'event' = 'event' === chosenService?.type ? 'event' : 'appointment';
-	return {
-		chosenService,
-		mode,
-		mapped: 'event' === mode && null !== ( chosenService?.seat_map_id ?? null ),
-		firstServiceId,
-	};
-}
-
-/**
- * What lets `Continue` leave the when step: a slot on the appointment branch; a sitting plus its
- * places (by seat name on a mapped event) on the event branch - which is also what forces a
- * fresh pick after an edit invalidated the old.
- */
-function whenStepComplete(
-	mode: 'appointment' | 'event',
-	mapped: boolean,
-	occurrenceId: number | null,
-	pickedSeats: number[],
-	placesCount: number,
-	selectedStart: AvailabilityStart | null
-): boolean {
-	if ( 'event' === mode ) {
-		return null !== occurrenceId && ( mapped ? pickedSeats.length > 0 : placesCount >= 1 );
-	}
-	return null !== selectedStart;
 }
 
 /** The wizard's whole answer set at submit time - one bag, so the two branches read one source. */
@@ -1068,9 +954,9 @@ const STEP_CUSTOMER = 2;
  * time the owner walks past the services step the default day's times are usually already
  * fetched, and going back to change an answer keeps everything the change does not invalidate.
  * A previously-chosen slot IS invalidated by any change of day, chain or staff preference - the
- * reset effect below - which also re-bars `Continue` at the when step until a slot valid for
- * the new answers is chosen; a change of DAY happens inside the when step itself, where the
- * cleared choice is simply the times pane redrawn.
+ * state module's staleness transitions (`wizardReducer`) - which also re-bars `Continue` at the
+ * when step until a slot valid for the new answers is chosen; a change of DAY happens inside the
+ * when step itself, where the cleared choice is simply the times pane redrawn.
  *
  * Submission always sends one of the `starts[]` entries' own `utc` string verbatim - never a
  * client-computed conversion - so the segment/staff/start combination offered is exactly what
@@ -1082,107 +968,79 @@ export function ManualBookingModal( { onClose, initialDate, initialResourceId }:
 	const { addToast } = useToasts();
 	const queryClient = useQueryClient();
 
-	// `siteToday( timezone )`, never `format( new Date(), ... )`: the default day must be the
-	// BUSINESS's today, not the admin's laptop's. See `shared/time.ts`'s `siteNow` docblock -
-	// an owner in US/Pacific opening this dialog at 16:00 local is already on the next day at a
-	// Europe/Athens business, and a host-local default would fetch the wrong day's slots.
-	// A calendar slot click prefills the date; the wizard still opens on services - the order is
-	// the ruling - and the prefill stands on the strip and in the when step's calendar.
-	const [ date, setDate ] = useState( () => initialDate ?? siteToday( timezone ) );
-	const [ step, setStep ] = useState( STEP_SERVICES );
-	const [ segments, setSegments ] = useState< SegmentState[] >( [ { serviceId: 0, resourceId: initialResourceId } ] );
-	const [ sameStaff, setSameStaff ] = useState( false );
-	const [ selectedStart, setSelectedStart ] = useState< AvailabilityStart | null >( null );
-	// The event branch's answers: the sitting, then its places - by name on a mapped event.
-	const [ occurrenceId, setOccurrenceId ] = useState< number | null >( null );
-	const [ pickedSeats, setPickedSeats ] = useState< number[] >( [] );
-	const [ places, setPlaces ] = useState( '1' );
-	const [ name, setName ] = useState( '' );
-	const [ email, setEmail ] = useState( '' );
-	const [ phone, setPhone ] = useState( '' );
-
 	const servicesQuery = useServices();
 	const resourcesQuery = useResources();
+	const services = useMemo( () => servicesQuery.data ?? [], [ servicesQuery.data ] );
+
+	// The wizard's answers and their staleness rules live in one state module (`wizardState.ts`);
+	// the date prefill arrives from a calendar slot click, the wizard still opens on services -
+	// the order is the ruling - and the prefill stands on the strip and in the when step's calendar.
+	const { state, actions } = useWizardState( { timezone, initialDate, initialResourceId, services } );
 
 	// The fork: the FIRST segment's service decides which wizard this is. Everything below reads
-	// `mode` rather than re-deriving, so the two branches cannot disagree about which one is on.
-	const { chosenService, mode, mapped, firstServiceId } = wizardFork( servicesQuery.data ?? [], segments );
-
-	useDefaultService( servicesQuery.data, setSegments );
+	// the fork's `mode` rather than re-deriving, so the two branches cannot disagree about which
+	// one is on.
+	const fork = wizardFork( services, state.segments );
 
 	const items: ManualBookingSegment[] = useMemo(
-		() => segments.map( ( segment ) => ( { service_id: segment.serviceId, resource_id: segment.resourceId } ) ),
-		[ segments ]
+		() => state.segments.map( ( segment ) => ( { service_id: segment.serviceId, resource_id: segment.resourceId } ) ),
+		[ state.segments ]
 	);
-	const itemsKey = JSON.stringify( items );
-	const range = useMemo( () => ( { from: date, to: nextDay( date ) } ), [ date ] );
+	const range = useMemo( () => ( { from: state.date, to: nextDay( state.date ) } ), [ state.date ] );
 
 	// Each branch runs only its own reads: availability means nothing for an event, occurrences
 	// mean nothing for a chain, and the seats route 404s (`no_seat_map`) on an open event.
-	const availabilityQuery = useAdminAvailability( items, range, { sameStaff, enabled: 'appointment' === mode } );
-	const occurrencesQuery = useOccurrences( 'event' === mode ? firstServiceId : 0 );
-	const seatsQuery = useOccurrenceSeats( mapped ? occurrenceId : null );
+	const availabilityQuery = useAdminAvailability( items, range, {
+		sameStaff: state.sameStaff,
+		enabled: 'appointment' === fork.mode,
+	} );
+	const occurrencesQuery = useOccurrences( 'event' === fork.mode ? fork.firstServiceId : 0 );
+	const seatsQuery = useOccurrenceSeats( fork.mapped ? state.occurrenceId : null );
 	const manualBooking = useManualBooking();
 
-	// A previously-chosen slot is only valid for the exact chain/day/preference it was offered
-	// under - if any of those change, it must be re-chosen rather than silently submitted stale.
-	useEffect( () => {
-		setSelectedStart( null );
-	}, [ date, itemsKey, sameStaff ] );
+	usePruneClaimed( seatsQuery.data?.claimed, state.pickedSeats, actions.pruneClaimed, addToast );
 
-	// The event mirror of the same staleness rule: a sitting belongs to a service and a day, and
-	// the seats picked belong to a sitting - each answer dies with what it was chosen under.
-	useEffect( () => {
-		setOccurrenceId( null );
-	}, [ date, itemsKey ] );
-	useEffect( () => {
-		setPickedSeats( [] );
-		setPlaces( '1' );
-	}, [ occurrenceId ] );
-
-	usePrunedPicks( seatsQuery.data?.claimed, setPickedSeats, addToast );
-
-	function updateSegment( index: number, patch: Partial< SegmentState > ): void {
-		setSegments( ( current ) => segmentsAfterUpdate( current, index, patch, servicesQuery.data ?? [] ) );
-	}
-
-	function addSegment(): void {
-		setSegments( ( current ) => [ ...current, { serviceId: 0, resourceId: undefined } ] );
-	}
-
-	function removeSegment( index: number ): void {
-		setSegments( ( current ) => ( current.length > 1 ? current.filter( ( _segment, i ) => i !== index ) : current ) );
-	}
-
-	const chosenOccurrence = ( occurrencesQuery.data ?? [] ).find( ( occurrence ) => occurrence.id === occurrenceId );
-	const placesCount = Math.max( parseInt( places, 10 ) || 0, 0 );
+	const chosenOccurrence = ( occurrencesQuery.data ?? [] ).find( ( occurrence ) => occurrence.id === state.occurrenceId );
 	const stepMetas = stripMetas(
-		segments,
-		servicesQuery.data ?? [],
-		whenStripValue( mode, date, selectedStart, chosenOccurrence, timezone ),
-		date,
-		name
+		state.segments,
+		services,
+		whenStripValue( fork.mode, state.date, state.selectedStart, chosenOccurrence, timezone ),
+		state.date,
+		state.customer.name
 	);
 
 	// What lets `Continue` leave each step: the chain must be fully chosen, and the when step
 	// demands its whole answer (`whenStepComplete`).
-	const whenComplete = whenStepComplete( mode, mapped, occurrenceId, pickedSeats, placesCount, selectedStart );
-	const stepComplete: boolean[] = [ segments.every( ( segment ) => segment.serviceId > 0 ), whenComplete ];
-	const canContinue = stepComplete[ step ] ?? false;
-	const canSubmit = '' !== name.trim() && '' !== email.trim() && whenComplete;
+	const whenComplete = whenStepComplete( fork, state );
+	const stepComplete: boolean[] = [ state.segments.every( ( segment ) => segment.serviceId > 0 ), whenComplete ];
+	const canContinue = stepComplete[ state.step ] ?? false;
+	const canSubmit = '' !== state.customer.name.trim() && '' !== state.customer.email.trim() && whenComplete;
+
+	const wizard: Wizard = {
+		state,
+		actions,
+		services,
+		resources: resourcesQuery.data ?? [],
+		timezone,
+		fork,
+		chosenOccurrence,
+		availabilityQuery,
+		occurrences: occurrencesQuery.data ?? [],
+		seatsQuery,
+	};
 
 	function handleSubmit(): void {
 		submitManualBooking(
 			{
-				mode,
-				mapped,
-				occurrenceId,
-				pickedSeats,
-				placesCount,
-				selectedStart,
-				segments,
-				sameStaff,
-				customer: { name, email, phone },
+				mode: fork.mode,
+				mapped: fork.mapped,
+				occurrenceId: state.occurrenceId,
+				pickedSeats: state.pickedSeats,
+				placesCount: placesCount( state ),
+				selectedStart: state.selectedStart,
+				segments: state.segments,
+				sameStaff: state.sameStaff,
+				customer: state.customer,
 			},
 			{ manualBooking, addToast, onClose, queryClient }
 		);
@@ -1196,173 +1054,107 @@ export function ManualBookingModal( { onClose, initialDate, initialResourceId }:
 			className="rv-modal--wizard"
 			footer={
 				<WizardFooter
-					step={ step }
+					step={ state.step }
 					canContinue={ canContinue }
 					canSubmit={ canSubmit }
 					busy={ manualBooking.isPending }
-					onContinue={ () => setStep( step + 1 ) }
-					onBack={ () => setStep( step - 1 ) }
+					onContinue={ () => actions.visit( state.step + 1 ) }
+					onBack={ () => actions.visit( state.step - 1 ) }
 					onCancel={ onClose }
 					onSubmit={ handleSubmit }
 				/>
 			}
 		>
-			<WizardSteps steps={ stepMetas } current={ step } onVisit={ setStep } />
-			<WizardStations
-				step={ step }
-				mode={ mode }
-				mapped={ mapped }
-				segments={ segments }
-				services={ servicesQuery.data ?? [] }
-				resources={ resourcesQuery.data ?? [] }
-				sameStaff={ sameStaff }
-				onUpdateSegment={ updateSegment }
-				onAddSegment={ addSegment }
-				onRemoveSegment={ removeSegment }
-				onSameStaffChange={ setSameStaff }
-				date={ date }
-				onPickDate={ setDate }
-				availabilityQuery={ availabilityQuery }
-				timezone={ timezone }
-				selectedStart={ selectedStart }
-				onSelectStart={ setSelectedStart }
-				occurrences={ occurrencesQuery.data ?? [] }
-				occurrenceId={ occurrenceId }
-				onPickOccurrence={ setOccurrenceId }
-				chosenOccurrence={ chosenOccurrence }
-				chosenService={ chosenService }
-				seatsQuery={ seatsQuery }
-				pickedSeats={ pickedSeats }
-				onPickedSeats={ setPickedSeats }
-				places={ places }
-				onPlaces={ setPlaces }
-				placesCount={ placesCount }
-				name={ name }
-				email={ email }
-				phone={ phone }
-				onChangeName={ setName }
-				onChangeEmail={ setEmail }
-				onChangePhone={ setPhone }
-			/>
+			<WizardSteps steps={ stepMetas } current={ state.step } onVisit={ actions.visit } />
+			<WizardStations wizard={ wizard } />
 		</Modal>
 	);
 }
 
-interface WizardStationsProps {
-	step: number;
-	mode: 'appointment' | 'event';
-	mapped: boolean;
-	segments: SegmentState[];
+/**
+ * The one fact bag the stations read: the state module's `{ state, actions }`, the catalog and
+ * staff lists, the branch facts off the fork, and each branch's own query - so a station's
+ * interface is this bag, not thirty forwarded scalars.
+ */
+interface Wizard {
+	state: WizardState;
+	actions: WizardActions;
 	services: Service[];
 	resources: Resource[];
-	sameStaff: boolean;
-	onUpdateSegment: ( index: number, patch: Partial< SegmentState > ) => void;
-	onAddSegment: () => void;
-	onRemoveSegment: ( index: number ) => void;
-	onSameStaffChange: ( value: boolean ) => void;
-	date: string;
-	onPickDate: ( value: string ) => void;
-	availabilityQuery: UseQueryResult< AvailabilityResponse, Error >;
 	timezone: string;
-	selectedStart: AvailabilityStart | null;
-	onSelectStart: ( start: AvailabilityStart ) => void;
-	occurrences: Occurrence[];
-	occurrenceId: number | null;
-	onPickOccurrence: ( id: number ) => void;
+	fork: WizardFork;
 	chosenOccurrence: Occurrence | undefined;
-	chosenService: Service | undefined;
+	availabilityQuery: UseQueryResult< AvailabilityResponse, Error >;
+	occurrences: Occurrence[];
 	seatsQuery: UseQueryResult< OccurrenceSeatsResponse, Error >;
-	pickedSeats: number[];
-	onPickedSeats: ( picked: number[] ) => void;
-	places: string;
-	onPlaces: ( value: string ) => void;
-	placesCount: number;
-	name: string;
-	email: string;
-	phone: string;
-	onChangeName: ( value: string ) => void;
-	onChangeEmail: ( value: string ) => void;
-	onChangePhone: ( value: string ) => void;
 }
 
 /**
- * The three stations' bodies, chosen by `step` and the fork's `mode` - the whole render of the
- * wizard below its strip, so the wizard component itself stays the state-holder.
+ * The three stations' bodies, chosen by the state's step and the fork's mode - the whole render
+ * of the wizard below its strip, so the wizard component itself stays the state-holder.
  */
-function WizardStations( props: WizardStationsProps ) {
+function WizardStations( { wizard }: { wizard: Wizard } ) {
+	const { state, actions, fork } = wizard;
 	return (
 		<>
-			{ STEP_SERVICES === props.step && (
+			{ STEP_SERVICES === state.step && (
 				<SegmentsEditor
-					segments={ props.segments }
-					services={ props.services }
-					resources={ props.resources }
-					sameStaff={ props.sameStaff }
-					mode={ props.mode }
-					onUpdateSegment={ props.onUpdateSegment }
-					onAddSegment={ props.onAddSegment }
-					onRemoveSegment={ props.onRemoveSegment }
-					onSameStaffChange={ props.onSameStaffChange }
+					segments={ state.segments }
+					services={ wizard.services }
+					resources={ wizard.resources }
+					sameStaff={ state.sameStaff }
+					mode={ fork.mode }
+					onUpdateSegment={ actions.updateSegment }
+					onAddSegment={ actions.addSegment }
+					onRemoveSegment={ actions.removeSegment }
+					onSameStaffChange={ actions.setSameStaff }
 				/>
 			) }
 
-			{ STEP_WHEN === props.step && 'appointment' === props.mode && (
+			{ STEP_WHEN === state.step && 'appointment' === fork.mode && (
 				<WhenStep
-					date={ props.date }
-					onPickDate={ props.onPickDate }
-					query={ props.availabilityQuery }
-					timezone={ props.timezone }
-					selected={ props.selectedStart }
-					onSelect={ props.onSelectStart }
+					date={ state.date }
+					onPickDate={ actions.pickDate }
+					query={ wizard.availabilityQuery }
+					timezone={ wizard.timezone }
+					selected={ state.selectedStart }
+					onSelect={ actions.pickStart }
 				/>
 			) }
 
-			{ STEP_WHEN === props.step && 'event' === props.mode && (
+			{ STEP_WHEN === state.step && 'event' === fork.mode && (
 				<EventWhenStep
-					date={ props.date }
-					onPickDate={ props.onPickDate }
-					occurrences={ props.occurrences }
-					timezone={ props.timezone }
-					occurrenceId={ props.occurrenceId }
-					onPickOccurrence={ props.onPickOccurrence }
+					date={ state.date }
+					onPickDate={ actions.pickDate }
+					occurrences={ wizard.occurrences }
+					timezone={ wizard.timezone }
+					occurrenceId={ state.occurrenceId }
+					onPickOccurrence={ actions.pickOccurrence }
 				>
-					{ null !== props.occurrenceId && (
+					{ null !== state.occurrenceId && (
 						<EventSeatLeg
-							mapped={ props.mapped }
-							chosenService={ props.chosenService }
-							seatsQuery={ props.seatsQuery }
-							pickedSeats={ props.pickedSeats }
-							onPickedSeats={ props.onPickedSeats }
-							places={ props.places }
-							onPlaces={ props.onPlaces }
+							mapped={ fork.mapped }
+							chosenService={ fork.chosenService }
+							seatsQuery={ wizard.seatsQuery }
+							pickedSeats={ state.pickedSeats }
+							onToggleSeat={ actions.toggleSeat }
+							places={ state.places }
+							onPlaces={ actions.setPlaces }
 						/>
 					) }
 				</EventWhenStep>
 			) }
 
-			{ STEP_CUSTOMER === props.step && (
+			{ STEP_CUSTOMER === state.step && (
 				<>
-					<StepSummary
-						mode={ props.mode }
-						chosenService={ props.chosenService }
-						chosenOccurrence={ props.chosenOccurrence }
-						timezone={ props.timezone }
-						seatsData={ props.seatsQuery.data }
-						pickedSeats={ props.pickedSeats }
-						places={ props.placesCount }
-						date={ props.date }
-						start={ props.selectedStart }
-						segments={ props.segments }
-						services={ props.services }
-						resources={ props.resources }
-					/>
+					<StepSummary wizard={ wizard } />
 					<CustomerFields
-						name={ props.name }
-						email={ props.email }
-						phone={ props.phone }
-						onChangeName={ props.onChangeName }
-						onChangeEmail={ props.onChangeEmail }
-						onChangePhone={ props.onChangePhone }
+						name={ state.customer.name }
+						email={ state.customer.email }
+						phone={ state.customer.phone }
+						onChangeName={ ( value ) => actions.patchCustomer( { name: value } ) }
+						onChangeEmail={ ( value ) => actions.patchCustomer( { email: value } ) }
+						onChangePhone={ ( value ) => actions.patchCustomer( { phone: value } ) }
 					/>
 				</>
 			) }
@@ -1371,39 +1163,27 @@ function WizardStations( props: WizardStationsProps ) {
 }
 
 /** The branch's own summary over the customer fields: the event's facts where the fork took the event road. */
-function StepSummary( props: {
-	mode: 'appointment' | 'event';
-	chosenService: Service | undefined;
-	chosenOccurrence: Occurrence | undefined;
-	timezone: string;
-	seatsData: OccurrenceSeatsResponse | undefined;
-	pickedSeats: number[];
-	places: number;
-	date: string;
-	start: AvailabilityStart | null;
-	segments: SegmentState[];
-	services: Service[];
-	resources: Resource[];
-} ) {
-	if ( 'event' === props.mode && undefined !== props.chosenService && undefined !== props.chosenOccurrence ) {
+function StepSummary( { wizard }: { wizard: Wizard } ) {
+	const { state, fork } = wizard;
+	if ( 'event' === fork.mode && undefined !== fork.chosenService && undefined !== wizard.chosenOccurrence ) {
 		return (
 			<EventSummary
-				service={ props.chosenService }
-				occurrence={ props.chosenOccurrence }
-				timezone={ props.timezone }
-				seatsData={ props.seatsData }
-				pickedSeats={ props.pickedSeats }
-				places={ props.places }
+				service={ fork.chosenService }
+				occurrence={ wizard.chosenOccurrence }
+				timezone={ wizard.timezone }
+				seatsData={ wizard.seatsQuery.data }
+				pickedSeats={ state.pickedSeats }
+				places={ placesCount( state ) }
 			/>
 		);
 	}
 	return (
 		<BookingSummary
-			date={ props.date }
-			start={ props.start }
-			segments={ props.segments }
-			services={ props.services }
-			resources={ props.resources }
+			date={ state.date }
+			start={ state.selectedStart }
+			segments={ state.segments }
+			services={ wizard.services }
+			resources={ wizard.resources }
 		/>
 	);
 }
