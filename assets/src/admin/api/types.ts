@@ -45,7 +45,8 @@ export interface BookingItem {
 	seats: number;
 	seat_claim: number | null;
 	/**
-	 * The claimed seat's name and its zone, joined by `BookingRepository::itemsWithNames()` -
+	 * The claimed seat's name and its zone, resolved by `Infrastructure\Db\SeatNames` on the
+	 * repository's list and detail reads -
 	 * present on list/detail rows, absent on a mutation response's `findByUuid()` items exactly
 	 * like `service_name`. Null on a claimless item either way.
 	 */

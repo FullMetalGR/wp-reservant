@@ -225,7 +225,7 @@ final class BookingRepository {
 		if ( null === $booking ) {
 			return null;
 		}
-		$booking['items'] = $this->itemsWithNames( (int) $booking['id'] );
+		$booking['items'] = SeatNames::enrich( $this->db, $this->itemsWithNames( (int) $booking['id'] ) );
 		return $booking;
 	}
 
@@ -300,6 +300,19 @@ final class BookingRepository {
 				$rows[]       = $row;
 			}
 		}
+
+		// Seat names for the WHOLE page in one act: pool every row's claims, resolve them in one
+		// IN() query, stitch - strictly fewer queries than the per-row join this replaced.
+		$claims = array();
+		foreach ( $rows as $row ) {
+			$claims = array_merge( $claims, SeatNames::claims( $row['items'] ) );
+		}
+		$names = SeatNames::forClaims( $this->db, $claims );
+		foreach ( $rows as &$row ) {
+			$row['items'] = SeatNames::apply( $row['items'], $names );
+		}
+		unset( $row );
+
 		return array( $total, $rows );
 	}
 
@@ -357,7 +370,9 @@ final class BookingRepository {
 	}
 
 	/**
-	 * `booking_items` joined to their service/resource names - one query, not one per item.
+	 * `booking_items` joined to their service/resource names - one query, not one per item. Seat
+	 * names are deliberately NOT joined here: their one resolution is `SeatNames`, which the
+	 * detail read applies per booking and `search()` applies once per page.
 	 *
 	 * @return list<array<string, mixed>>
 	 */
@@ -365,13 +380,10 @@ final class BookingRepository {
 		$p    = $this->db->prefix;
 		$rows = $this->db->get_results(
 			$this->db->prepare(
-				"SELECT i.*, s.name AS service_name, r.name AS resource_name,
-				        se.seat_label AS seat_label, z.name AS zone_name
+				"SELECT i.*, s.name AS service_name, r.name AS resource_name
 				 FROM {$p}reservant_booking_items i
 				 LEFT JOIN {$p}reservant_services s ON s.id = i.service_id
 				 LEFT JOIN {$p}reservant_resources r ON r.id = i.resource_id
-				 LEFT JOIN {$p}reservant_seats se ON se.id = i.seat_claim
-				 LEFT JOIN {$p}reservant_seat_map_zones z ON z.id = se.zone_id
 				 WHERE i.booking_id = %d
 				 ORDER BY i.sort ASC", // phpcs:ignore WordPress.DB.PreparedSQL
 				$bookingId

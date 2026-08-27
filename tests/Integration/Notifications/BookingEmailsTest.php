@@ -7,6 +7,7 @@ use Reservant\Application\CancelBooking;
 use Reservant\Application\ConfirmBooking;
 use Reservant\Application\Dto\AppointmentRequest;
 use Reservant\Application\Dto\Customer;
+use Reservant\Application\Dto\EventRequest;
 use Reservant\Application\Dto\HoldRequest;
 use Reservant\Application\Dto\SegmentChoice;
 use Reservant\Application\ExpireHolds;
@@ -14,6 +15,7 @@ use Reservant\Application\HoldBooking;
 use Reservant\Application\RescheduleBooking;
 use Reservant\Domain\Availability\AvailabilityRule;
 use Reservant\Infrastructure\Db\AvailabilityRepository;
+use Reservant\Infrastructure\Db\OccurrenceRepository;
 use Reservant\Infrastructure\Db\ResourceRepository;
 use Reservant\Infrastructure\Db\ServiceRepository;
 use Reservant\Tests\Integration\ReservantTestCase;
@@ -402,6 +404,45 @@ final class BookingEmailsTest extends ReservantTestCase {
 		remove_filter( 'reservant/email/booking_confirmed/args', $rewrite );
 
 		self::assertSame( array(), $this->guestMail( $sent )['attachments'] );
+	}
+
+	/**
+	 * The seat sentence, previously untested anywhere: a claimed seat names itself in the
+	 * confirmation, because the customer picked that exact seat and the email must say it back
+	 * (`BookingEmails::itemLine()`'s seat branch, fed by `findDetailByUuid()`'s `SeatNames`
+	 * enrichment - this walk covers both).
+	 */
+	public function test_a_seat_mapped_event_confirmation_names_the_claimed_seat(): void {
+		global $wpdb;
+		$wpdb->insert( $wpdb->prefix . 'reservant_seat_maps', array( 'name' => 'Hall', 'grid_rows' => 1, 'grid_cols' => 2 ) );
+		$mapId = (int) $wpdb->insert_id;
+		$wpdb->insert(
+			$wpdb->prefix . 'reservant_seats',
+			array( 'seat_map_id' => $mapId, 'seat_label' => 'A1', 'named' => 0, 'sort_row' => 0, 'sort_col' => 0, 'zone_id' => null )
+		);
+		$seatId = (int) $wpdb->insert_id;
+
+		$eventId = ( new ServiceRepository( $wpdb ) )->insert(
+			array( 'name' => 'GridShow', 'type' => 'event', 'price_minor' => 2000, 'payment_mode' => 'onsite', 'seat_map_id' => $mapId, 'capacity' => 2 )
+		);
+		$occId   = ( new OccurrenceRepository( $wpdb ) )->insert(
+			array( 'service_id' => $eventId, 'start_utc' => $this->sql( 3, '18:00' ), 'end_utc' => $this->sql( 3, '20:00' ), 'capacity' => 2 )
+		);
+
+		$held = HoldBooking::make( $wpdb )->execute(
+			new HoldRequest( new Customer( 'Maria', 'maria@example.com' ), null, new EventRequest( $occId, 1, array( $seatId ) ) ),
+			$this->utc( 0 )
+		);
+
+		$sent = $this->captureMail(
+			function () use ( $held, $wpdb ): void {
+				ConfirmBooking::make( $wpdb )->execute( (string) $held['uuid'], $this->utc( 0, '00:05' ), (string) $held['manage_token'] );
+			}
+		);
+
+		$mail = $this->guestMail( $sent );
+		self::assertStringContainsString( 'GridShow', $mail['message'] );
+		self::assertStringContainsString( ', seat A1', $mail['message'], 'the seat sentence says the picked seat back by name' );
 	}
 
 	/** Booking details on disk are exactly as sensitive as booking details in an email. */

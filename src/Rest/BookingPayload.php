@@ -63,7 +63,7 @@ final class BookingPayload {
 	 * `booking_id` is absent for the reason the old presenter gave: it is the container's id under
 	 * another name, and stripping one while keeping the other is theatre. `service_name`,
 	 * `resource_name`, `seat_label` and `zone_name` are present only on the joined list/detail
-	 * queries (`BookingRepository::itemsWithNames()`), so they are emitted when the row carries
+	 * reads (`Infrastructure\Db\SeatNames`), so they are emitted when the row carries
 	 * them and skipped when it does not - which is exactly what the two client types already
 	 * declare. The seat's name rides every surface because a raw `seat_claim` id means nothing
 	 * to anyone; the zone name is on the public seats endpoint's legend already, so carrying it

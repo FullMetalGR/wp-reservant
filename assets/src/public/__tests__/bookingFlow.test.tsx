@@ -765,7 +765,7 @@ describe( 'BookingFlow', () => {
 							processing_ends_utc: null,
 							seats: 1,
 							seat_claim: seatId,
-							// What PresentsBookings::withSeatNames() resolves server-side.
+							// What the server resolves at the wire edge (Infrastructure\Db\SeatNames via PresentsBookings).
 							seat_label: 101 === seatId ? 'A1' : 'A2',
 							price_minor: 101 === seatId ? 6000 : 5000,
 						} ) ),

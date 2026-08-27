@@ -157,7 +157,8 @@ type BookingStatus =
  * One booking item off `BookingRepository::findByUuid()` with `booking_id` stripped
  * (`PresentsBookings`). No `service_name`/`resource_name` here - unlike the admin's joined list
  * queries, the public read is a bare `SELECT *`, so names come from the `useServices()` catalog.
- * The SEAT name is the exception: `PresentsBookings::withSeatNames()` resolves every claim at
+ * The SEAT name is the exception: the server's one resolution (`Infrastructure\Db\SeatNames`,
+ * applied by `PresentsBookings`) resolves every claim at
  * the wire's edge, so a picked seat says its name on the review step, the manage view and every
  * mutation answer - present only where a claim exists.
  */
